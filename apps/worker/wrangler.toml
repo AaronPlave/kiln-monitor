@@ -1,0 +1,20 @@
+name = "kiln-monitor-worker"
+main = "src/index.ts"
+compatibility_date = "2024-05-12"
+
+# D1 Database binding
+[[d1_databases]]
+binding = "DB"
+database_name = "kiln-monitor-db"
+database_id = "c7cf1399-9967-4d5a-a2d3-2a86bc0b5e54"
+
+# CRON trigger - runs every minute
+[triggers]
+crons = ["* * * * *"]
+
+# Environment variables (secrets set via `wrangler secret put`)
+# BARTLETT_EMAIL - your Bartlett account email
+# BARTLETT_PASSWORD - your Bartlett account password
+
+[vars]
+ENVIRONMENT = "production"

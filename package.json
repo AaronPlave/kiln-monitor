@@ -1,0 +1,15 @@
+{
+  "name": "kiln-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @kiln-monitor/web dev",
+    "dev:worker": "pnpm --filter @kiln-monitor/worker dev",
+    "build": "pnpm -r build",
+    "deploy": "pnpm -r deploy",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3"
+  }
+}
