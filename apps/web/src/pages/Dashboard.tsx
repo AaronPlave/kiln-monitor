@@ -302,7 +302,7 @@ export function Dashboard() {
               <div className="text-center">
                 <p className="text-xs text-gray-500">Started</p>
                 <p className="text-base font-semibold text-gray-700">
-                  {sessionStartTime ? format(sessionStartTime, 'h:mm a') : '--'}
+                  {sessionStartTime ? format(sessionStartTime, 'MMM d, h:mma') : '--'}
                 </p>
               </div>
               <div className="text-center">
