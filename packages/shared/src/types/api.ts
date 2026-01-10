@@ -29,6 +29,7 @@ export interface KilnStatusResponse {
     error: string | null;
   };
   activeSessionId: string | null;
+  activeSessionStatus: 'firing' | 'cooling' | 'complete' | 'error' | null;
   updatedAt: string;
 }
 
@@ -36,7 +37,9 @@ export interface KilnStatusResponse {
 
 export interface FiringSessionWithStats extends FiringSession {
   dataPointCount: number;
-  duration: string | null;
+  duration: string | null;        // Total duration (start to cooled or end)
+  firingDuration: string | null;  // Time spent firing (start to end)
+  coolingDuration: string | null; // Time spent cooling (end to cooled)
 }
 
 export interface FiringListResponse {

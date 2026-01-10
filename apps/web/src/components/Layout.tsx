@@ -1,12 +1,44 @@
 import { Outlet, NavLink } from 'react-router-dom';
+import { BarChart3, Clock, Settings, Wifi, WifiOff, Loader2 } from 'lucide-react';
+import { useKilnStatusContext } from '../context/KilnStatusContext';
+import { formatDistanceToNow } from 'date-fns';
 
 export function Layout() {
+  const { isConnected, lastFetchTime, loading } = useKilnStatusContext();
+
+  const getTimeAgo = () => {
+    if (!lastFetchTime) return 'Never';
+    return formatDistanceToNow(lastFetchTime, { addSuffix: true });
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       {/* Header */}
-      <header className="bg-kiln-600 text-white shadow-lg">
-        <div className="max-w-4xl mx-auto px-4 py-4">
-          <h1 className="text-xl font-bold">Kiln Monitor</h1>
+      <header className="bg-kiln-600 text-white shadow-lg sticky top-0 z-10">
+        <div className="max-w-4xl mx-auto px-4 py-3">
+          <div className="flex items-center justify-between">
+            <h1 className="text-xl font-bold">Kiln Monitor</h1>
+            <div className="flex items-center gap-2">
+              {loading ? (
+                <div className="flex items-center gap-1.5 text-kiln-200 text-sm">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Connecting...</span>
+                </div>
+              ) : isConnected ? (
+                <div className="flex items-center gap-1.5 text-green-300 text-sm">
+                  <Wifi className="w-4 h-4" />
+                  <span className="hidden sm:inline">Connected</span>
+                  <span className="text-kiln-200 text-xs">· {getTimeAgo()}</span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 text-red-300 text-sm">
+                  <WifiOff className="w-4 h-4" />
+                  <span>Offline</span>
+                  <span className="text-kiln-200 text-xs">· {getTimeAgo()}</span>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </header>
 
@@ -22,44 +54,43 @@ export function Layout() {
             <NavLink
               to="/"
               className={({ isActive }) =>
-                `flex flex-col items-center px-4 py-2 text-sm ${
-                  isActive ? 'text-kiln-600' : 'text-gray-500'
+                `flex flex-col items-center px-4 font-medium py-2 text-sm rounded-lg transition-colors ${
+                  isActive
+                    ? 'bg-kiln-100 text-kiln-700 '
+                    : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
                 }`
               }
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-              </svg>
-              <span>Status</span>
+              <BarChart3 className="w-6 h-6" />
+              <span className="mt-1">Status</span>
             </NavLink>
 
             <NavLink
               to="/history"
               className={({ isActive }) =>
-                `flex flex-col items-center px-4 py-2 text-sm ${
-                  isActive ? 'text-kiln-600' : 'text-gray-500'
+                `flex flex-col items-center px-4 font-medium py-2 text-sm rounded-lg transition-colors ${
+                  isActive
+                    ? 'bg-kiln-100 text-kiln-700 '
+                    : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
                 }`
               }
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <span>History</span>
+              <Clock className="w-6 h-6" />
+              <span className="mt-1">History</span>
             </NavLink>
 
             <NavLink
               to="/settings"
               className={({ isActive }) =>
-                `flex flex-col items-center px-4 py-2 text-sm ${
-                  isActive ? 'text-kiln-600' : 'text-gray-500'
+                `flex flex-col items-center px-4 font-medium py-2 text-sm rounded-lg transition-colors ${
+                  isActive
+                    ? 'bg-kiln-100 text-kiln-700 '
+                    : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
                 }`
               }
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-              <span>Settings</span>
+              <Settings className="w-6 h-6" />
+              <span className="mt-1">Settings</span>
             </NavLink>
           </div>
         </div>

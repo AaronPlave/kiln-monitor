@@ -58,10 +58,11 @@ export class Database {
   // ============ Firing Sessions ============
 
   async getActiveFiringSession(kilnId: string): Promise<FiringSession | null> {
+    // Get session that is either firing or cooling (still being tracked)
     return this.db
       .prepare(`
         SELECT * FROM firing_sessions
-        WHERE kiln_id = ? AND status = 'firing'
+        WHERE kiln_id = ? AND status IN ('firing', 'cooling')
         ORDER BY started_at DESC
         LIMIT 1
       `)
@@ -110,8 +111,8 @@ export class Database {
     await this.db
       .prepare(`
         INSERT INTO firing_sessions
-        (id, kiln_id, program_name, program_type, cone, started_at, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        (id, kiln_id, program_name, program_type, cone, started_at, status, actual_start_time, starting_temp_z1, starting_temp_z2, starting_temp_z3)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .bind(
         id,
@@ -120,7 +121,11 @@ export class Database {
         session.program_type,
         session.cone,
         session.started_at,
-        session.status
+        session.status,
+        session.actual_start_time ?? null,
+        session.starting_temp_z1 ?? null,
+        session.starting_temp_z2 ?? null,
+        session.starting_temp_z3 ?? null
       )
       .run();
     return id;
@@ -148,6 +153,30 @@ export class Database {
     if (updates.notes !== undefined) {
       setClause.push('notes = ?');
       values.push(updates.notes);
+    }
+    if (updates.actual_start_time !== undefined) {
+      setClause.push('actual_start_time = ?');
+      values.push(updates.actual_start_time);
+    }
+    if (updates.starting_temp_z1 !== undefined) {
+      setClause.push('starting_temp_z1 = ?');
+      values.push(updates.starting_temp_z1);
+    }
+    if (updates.starting_temp_z2 !== undefined) {
+      setClause.push('starting_temp_z2 = ?');
+      values.push(updates.starting_temp_z2);
+    }
+    if (updates.starting_temp_z3 !== undefined) {
+      setClause.push('starting_temp_z3 = ?');
+      values.push(updates.starting_temp_z3);
+    }
+    if (updates.cooled_at !== undefined) {
+      setClause.push('cooled_at = ?');
+      values.push(updates.cooled_at);
+    }
+    if (updates.cooling_threshold_count !== undefined) {
+      setClause.push('cooling_threshold_count = ?');
+      values.push(updates.cooling_threshold_count);
     }
 
     if (setClause.length === 0) return;

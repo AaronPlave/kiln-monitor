@@ -20,9 +20,17 @@ export interface FiringSession {
   cone: string | null;
   started_at: string;
   ended_at: string | null;
-  status: 'firing' | 'complete' | 'error';
+  status: 'firing' | 'cooling' | 'complete' | 'error';
   max_temp_reached: number | null;
   notes: string | null;
+  // Actual start time and starting temps from Bartlett API (latest_firing)
+  actual_start_time: string | null;
+  starting_temp_z1: number | null;
+  starting_temp_z2: number | null;
+  starting_temp_z3: number | null;
+  // Cooling tracking
+  cooled_at: string | null;
+  cooling_threshold_count: number;
 }
 
 export interface TemperatureLog {

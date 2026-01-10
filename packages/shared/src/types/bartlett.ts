@@ -117,7 +117,7 @@ export interface BartlettViewResponse {
     product: string;
     is_premium: boolean;
     latest_firing: {
-      start_time: string;  // Unix timestamp as string
+      start_time: string;  // Unix timestamp in milliseconds as string
       ended: boolean;
       update_time: string;
       just_ended: boolean;

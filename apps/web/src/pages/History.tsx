@@ -1,8 +1,20 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { api } from '../lib/api';
-import type { FiringListResponse } from '@kiln-monitor/shared';
-import { format } from 'date-fns';
+import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { api } from "../lib/api";
+import type { FiringListResponse } from "@kiln-monitor/shared";
+import { format } from "date-fns";
+import {
+  Clock,
+  Flame,
+  BarChart3,
+  ClipboardList,
+  Snowflake,
+  Thermometer,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
+  Calendar,
+} from "lucide-react";
 
 export function History() {
   const [data, setData] = useState<FiringListResponse | null>(null);
@@ -15,7 +27,7 @@ export function History() {
         const result = await api.getFirings();
         setData(result);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load firings');
+        setError(err instanceof Error ? err.message : "Failed to load firings");
       } finally {
         setLoading(false);
       }
@@ -26,7 +38,7 @@ export function History() {
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-kiln-600" />
+        <Loader2 className="w-6 h-6 text-kiln-600 animate-spin" />
       </div>
     );
   }
@@ -42,20 +54,10 @@ export function History() {
   if (!data || data.sessions.length === 0) {
     return (
       <div className="text-center py-12">
-        <svg
-          className="mx-auto h-12 w-12 text-gray-400"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"
-          />
-        </svg>
-        <h3 className="mt-2 text-sm font-medium text-gray-900">No firings yet</h3>
+        <ClipboardList className="mx-auto h-12 w-12 text-gray-400" />
+        <h3 className="mt-2 text-sm font-medium text-gray-900">
+          No firings yet
+        </h3>
         <p className="mt-1 text-sm text-gray-500">
           Firing data will appear here once the CRON job starts logging.
         </p>
@@ -78,30 +80,43 @@ export function History() {
             <div className="flex items-start justify-between">
               <div>
                 <p className="font-semibold text-gray-900">
-                  {session.program_name || 'Unknown Program'}
+                  {session.program_name || "Unknown Program"}
                 </p>
-                <p className="text-sm text-gray-500">
-                  {format(new Date(session.started_at), 'MMM d, yyyy h:mm a')}
+                <p className="text-sm text-gray-500 flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5" />
+                  {format(new Date(session.started_at), "MMM d, yyyy h:mm a")}
                 </p>
               </div>
               <StatusBadge status={session.status} />
             </div>
 
-            <div className="mt-2 flex items-center gap-4 text-sm text-gray-500">
-              {session.duration && (
+            <div className="mt-2 flex flex-wrap items-center gap-4 text-sm text-gray-500">
+              {session.firingDuration && (
                 <span className="flex items-center gap-1">
-                  <ClockIcon />
-                  {session.duration}
+                  <Flame className="w-4 h-4" />
+                  {session.firingDuration}
+                </span>
+              )}
+              {session.coolingDuration && (
+                <span className="flex items-center gap-1 text-amber-600">
+                  <Snowflake className="w-4 h-4" />
+                  {session.coolingDuration} cooling
+                </span>
+              )}
+              {session.duration && (
+                <span className="flex items-center gap-1 ">
+                  <Clock className="w-4 h-4" />
+                  {session.coolingDuration} total
                 </span>
               )}
               {session.max_temp_reached && (
                 <span className="flex items-center gap-1">
-                  <TempIcon />
+                  <Thermometer className="w-4 h-4" />
                   {session.max_temp_reached}°F max
                 </span>
               )}
               <span className="flex items-center gap-1">
-                <DataIcon />
+                <BarChart3 className="w-4 h-4" />
                 {session.dataPointCount} points
               </span>
             </div>
@@ -113,39 +128,36 @@ export function History() {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const colors: Record<string, string> = {
-    firing: 'bg-status-firing text-white',
-    complete: 'bg-status-complete text-white',
-    error: 'bg-status-error text-white',
+  const config: Record<string, { color: string; icon: React.ReactNode }> = {
+    firing: {
+      color: "bg-status-firing text-white",
+      icon: <Flame className="w-3 h-3" />,
+    },
+    cooling: {
+      color: "bg-amber-500 text-white",
+      icon: <Snowflake className="w-3 h-3" />,
+    },
+    complete: {
+      color: "bg-status-complete text-white",
+      icon: <CheckCircle className="w-3 h-3" />,
+    },
+    error: {
+      color: "bg-status-error text-white",
+      icon: <AlertCircle className="w-3 h-3" />,
+    },
+  };
+
+  const { color, icon } = config[status] || {
+    color: "bg-gray-200",
+    icon: null,
   };
 
   return (
-    <span className={`px-2 py-0.5 rounded text-xs font-medium ${colors[status] || 'bg-gray-200'}`}>
+    <span
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium ${color}`}
+    >
+      {icon}
       {status}
     </span>
-  );
-}
-
-function ClockIcon() {
-  return (
-    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-    </svg>
-  );
-}
-
-function TempIcon() {
-  return (
-    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657z" />
-    </svg>
-  );
-}
-
-function DataIcon() {
-  return (
-    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-    </svg>
   );
 }

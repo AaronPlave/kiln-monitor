@@ -58,6 +58,7 @@ kilnRoutes.get('/status', async (c) => {
         error: status.errorText !== 'No Errors' ? status.errorText : null,
       },
       activeSessionId: activeSession?.id ?? null,
+      activeSessionStatus: activeSession?.status ?? null,
       updatedAt: status.updatedAt,
     };
 

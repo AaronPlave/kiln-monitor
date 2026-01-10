@@ -24,13 +24,37 @@ firingRoutes.get('/', async (c) => {
     const offset = (page - 1) * pageSize;
     const { sessions, total } = await db.getFiringSessions(kilnId, pageSize, offset);
 
-    // Add data point counts
+    // Add data point counts and duration calculations
     const sessionsWithStats = await Promise.all(
       sessions.map(async (session) => {
         const logs = await db.getTemperatureLogs(session.id);
-        const duration = session.ended_at
+
+        // Calculate firing duration (started_at to ended_at)
+        const firingDuration = session.ended_at
           ? formatDuration(
               new Date(session.ended_at).getTime() - new Date(session.started_at).getTime()
+            )
+          : null;
+
+        // Calculate cooling duration (ended_at to cooled_at, or ended_at to now if still cooling)
+        let coolingDuration: string | null = null;
+        if (session.cooled_at && session.ended_at) {
+          // Finished cooling - use cooled_at
+          coolingDuration = formatDuration(
+            new Date(session.cooled_at).getTime() - new Date(session.ended_at).getTime()
+          );
+        } else if (session.status === 'cooling' && session.ended_at) {
+          // Currently cooling - calculate from ended_at to now
+          coolingDuration = formatDuration(
+            Date.now() - new Date(session.ended_at).getTime()
+          );
+        }
+
+        // Total duration: use cooled_at if available, otherwise ended_at
+        const endTime = session.cooled_at || session.ended_at;
+        const duration = endTime
+          ? formatDuration(
+              new Date(endTime).getTime() - new Date(session.started_at).getTime()
             )
           : null;
 
@@ -38,6 +62,8 @@ firingRoutes.get('/', async (c) => {
           ...session,
           dataPointCount: logs.length,
           duration,
+          firingDuration,
+          coolingDuration,
         };
       })
     );
@@ -131,6 +157,30 @@ firingRoutes.get('/:id/chart', async (c) => {
     const dataPoints = await db.getTemperatureLogs(id);
     const segments = await db.getProgramSegments(id);
 
+    // Use actual_start_time from Bartlett API if available, otherwise calculate from firingTime
+    let actualFiringStart = session.actual_start_time || session.started_at;
+    if (!session.actual_start_time) {
+      // Fallback: Calculate from first data point's firingTime
+      const firstFiringTime = dataPoints.length > 0 ? dataPoints[0].firing_time : null;
+      if (firstFiringTime) {
+        // Parse "HH:MM" or "H:MM" format
+        const match = firstFiringTime.match(/^(\d+):(\d+)$/);
+        if (match) {
+          const elapsedMinutes = parseInt(match[1]) * 60 + parseInt(match[2]);
+          const firstPointTime = new Date(dataPoints[0].timestamp);
+          const calculatedStart = new Date(firstPointTime.getTime() - elapsedMinutes * 60000);
+          actualFiringStart = calculatedStart.toISOString();
+        }
+      }
+    }
+
+    // Calculate average starting temperature
+    const startingTemps = [session.starting_temp_z1, session.starting_temp_z2, session.starting_temp_z3]
+      .filter((t): t is number => t !== null);
+    const avgStartingTemp = startingTemps.length > 0
+      ? Math.round(startingTemps.reduce((a, b) => a + b, 0) / startingTemps.length)
+      : null;
+
     // Convert to chart format
     const chartData: ChartDataPoint[] = dataPoints.map((dp) => ({
       timestamp: dp.timestamp,
@@ -148,8 +198,9 @@ firingRoutes.get('/:id/chart', async (c) => {
       session: {
         id: session.id,
         programName: session.program_name,
-        startedAt: session.started_at,
+        startedAt: actualFiringStart, // Use actual start time from Bartlett API or calculated
         endedAt: session.ended_at,
+        startingTemp: avgStartingTemp, // Average starting temperature from Bartlett API
       },
       data: chartData,
       segments: segments.map((seg) => ({

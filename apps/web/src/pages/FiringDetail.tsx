@@ -9,13 +9,22 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
+  ReferenceArea,
   ReferenceLine,
 } from 'recharts';
 import { format } from 'date-fns';
+import { ChevronLeft, Download, Play, Check, Circle, Loader2, Calendar } from 'lucide-react';
 import { api } from '../lib/api';
+import { useKilnStatusContext } from '../context/KilnStatusContext';
 
 interface ChartData {
-  session: { id: string; programName: string; startedAt: string; endedAt: string | null };
+  session: {
+    id: string;
+    programName: string;
+    startedAt: string;
+    endedAt: string | null;
+    startingTemp: number | null;  // Actual starting temp from Bartlett API
+  };
   data: Array<{
     timestamp: string;
     t1: number | null;
@@ -39,25 +48,39 @@ interface ExpectedPoint {
 
 function generateExpectedProfile(
   segments: ChartData['segments'],
-  startTemp: number = 70
+  startingTemp: number | null
 ): ExpectedPoint[] {
   const points: ExpectedPoint[] = [];
-  let currentTemp = startTemp;
   let currentMinutes = 0;
+
+  // Use actual starting temp from Bartlett API, or fall back to room temp
+  let currentTemp = startingTemp ?? 70;
 
   points.push({ minutesFromStart: 0, expectedTemp: currentTemp });
 
-  for (const segment of segments) {
-    if (segment.targetTemp === null || segment.rampRate === null) continue;
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    // Skip if no target temp
+    if (segment.targetTemp === null) continue;
 
+    // Calculate ramp time for all segments (including segment 1)
     const tempDiff = segment.targetTemp - currentTemp;
-    const rampMinutes = Math.abs(tempDiff) / (segment.rampRate / 60);
 
-    if (rampMinutes > 0) {
+    // Handle ramp rate: 0 or null means "FULL" (instant/very fast ramp)
+    const effectiveRampRate = (segment.rampRate === null || segment.rampRate === 0)
+      ? 9999
+      : segment.rampRate;
+
+    const rampMinutes = Math.abs(tempDiff) / (effectiveRampRate / 60);
+
+    if (rampMinutes > 0.1) {
       currentMinutes += rampMinutes;
+      points.push({ minutesFromStart: currentMinutes, expectedTemp: segment.targetTemp });
+    } else if (tempDiff !== 0) {
       points.push({ minutesFromStart: currentMinutes, expectedTemp: segment.targetTemp });
     }
 
+    // Add hold time
     if (segment.holdMinutes > 0) {
       currentMinutes += segment.holdMinutes;
       points.push({ minutesFromStart: currentMinutes, expectedTemp: segment.targetTemp });
@@ -69,44 +92,219 @@ function generateExpectedProfile(
   return points;
 }
 
-function mergeExpectedWithActual(
-  actualData: Array<{ timestamp: string; [key: string]: unknown }>,
+function getExpectedTempAtMinute(
+  minutesFromStart: number,
+  expectedProfile: ExpectedPoint[]
+): number | null {
+  if (expectedProfile.length === 0) return null;
+
+  for (let i = 0; i < expectedProfile.length - 1; i++) {
+    const curr = expectedProfile[i];
+    const next = expectedProfile[i + 1];
+
+    if (minutesFromStart >= curr.minutesFromStart && minutesFromStart <= next.minutesFromStart) {
+      const ratio = (minutesFromStart - curr.minutesFromStart) / (next.minutesFromStart - curr.minutesFromStart);
+      return Math.round(curr.expectedTemp + ratio * (next.expectedTemp - curr.expectedTemp));
+    }
+  }
+
+  const last = expectedProfile[expectedProfile.length - 1];
+  if (minutesFromStart >= last.minutesFromStart) {
+    return last.expectedTemp;
+  }
+
+  return null;
+}
+
+function buildChartDataWithProjection(
+  actualData: Array<{ timestamp: string; t1: number | null; t2: number | null; t3: number | null; avg: number | null; setPoint: number | null }>,
   expectedProfile: ExpectedPoint[],
-  startTime: Date
-): Array<{ timestamp: string; expectedTemp: number | null; [key: string]: unknown }> {
-  return actualData.map((point) => {
+  startTime: Date,
+  isComplete: boolean
+): Array<{ timestamp: string; t1: number | null; t2: number | null; t3: number | null; avg: number | null; setPoint: number | null; expectedTemp: number | null; isProjected?: boolean }> {
+  // Get the total expected duration (end of last segment)
+  const totalExpectedMinutes = expectedProfile.length > 0
+    ? expectedProfile[expectedProfile.length - 1].minutesFromStart
+    : 0;
+
+  // Add expected temp to actual data points, but only within the expected profile duration
+  const result = actualData.map((point) => {
     const pointTime = new Date(point.timestamp);
     const minutesFromStart = (pointTime.getTime() - startTime.getTime()) / 60000;
+    // Only show expected temp within the firing duration (not during cooling)
+    const expectedTemp = minutesFromStart <= totalExpectedMinutes
+      ? getExpectedTempAtMinute(minutesFromStart, expectedProfile)
+      : null;
+    return { ...point, expectedTemp, isProjected: false };
+  });
 
-    let expectedTemp: number | null = null;
+  // If firing is complete or no expected profile, return as-is (no projections needed)
+  if (isComplete || expectedProfile.length === 0) {
+    return result;
+  }
 
-    for (let i = 0; i < expectedProfile.length - 1; i++) {
-      const curr = expectedProfile[i];
-      const next = expectedProfile[i + 1];
+  // Get the last actual data point's time
+  const lastActualPoint = actualData[actualData.length - 1];
+  if (!lastActualPoint) return result;
 
-      if (minutesFromStart >= curr.minutesFromStart && minutesFromStart <= next.minutesFromStart) {
-        const ratio = (minutesFromStart - curr.minutesFromStart) / (next.minutesFromStart - curr.minutesFromStart);
-        expectedTemp = Math.round(curr.expectedTemp + ratio * (next.expectedTemp - curr.expectedTemp));
+  const lastActualTime = new Date(lastActualPoint.timestamp);
+  const lastActualMinutes = (lastActualTime.getTime() - startTime.getTime()) / 60000;
+
+  // If we haven't reached the end of the expected profile, add projected points
+  if (lastActualMinutes < totalExpectedMinutes) {
+    // Add points every 5 minutes for the remaining duration
+    const intervalMinutes = 5;
+    let currentMinutes = lastActualMinutes + intervalMinutes;
+
+    while (currentMinutes <= totalExpectedMinutes) {
+      const projectedTime = new Date(startTime.getTime() + currentMinutes * 60000);
+      const expectedTemp = getExpectedTempAtMinute(currentMinutes, expectedProfile);
+
+      result.push({
+        timestamp: projectedTime.toISOString(),
+        t1: null,
+        t2: null,
+        t3: null,
+        avg: null,
+        setPoint: null,
+        expectedTemp,
+        isProjected: true,
+      });
+
+      currentMinutes += intervalMinutes;
+    }
+
+    // Ensure we have the final point
+    if (currentMinutes - intervalMinutes < totalExpectedMinutes) {
+      const finalTime = new Date(startTime.getTime() + totalExpectedMinutes * 60000);
+      const finalExpectedTemp = expectedProfile[expectedProfile.length - 1].expectedTemp;
+
+      result.push({
+        timestamp: finalTime.toISOString(),
+        t1: null,
+        t2: null,
+        t3: null,
+        avg: null,
+        setPoint: null,
+        expectedTemp: finalExpectedTemp,
+        isProjected: true,
+      });
+    }
+  }
+
+  return result;
+}
+
+// Parse segment string like "Ramp 2 of 6" or "Hold 1 of 6" to get segment number
+function parseCurrentSegment(segmentStr: string | null): { num: number; phase: 'Ramp' | 'Hold' } | null {
+  if (!segmentStr) return null;
+  const match = segmentStr.match(/(Ramp|Hold)\s+(\d+)\s+of\s+\d+/i);
+  if (match) {
+    return { num: parseInt(match[2], 10), phase: match[1] as 'Ramp' | 'Hold' };
+  }
+  return null;
+}
+
+// Detect actual segment boundaries by finding when setPoint enters each segment's temp range
+interface ActualSegmentRange {
+  num: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+function detectActualSegmentRanges(
+  data: Array<{ setPoint: number | null; timestamp: string }>,
+  segments: ChartData['segments'],
+  startingTemp: number | null
+): ActualSegmentRange[] {
+  if (data.length === 0 || segments.length === 0) return [];
+
+  // Find the last index where setPoint is valid (non-null and > 0)
+  // This excludes cooling data from segment detection
+  let lastFiringIndex = data.length - 1;
+  for (let i = data.length - 1; i >= 0; i--) {
+    if (data[i].setPoint !== null && data[i].setPoint! > 0) {
+      lastFiringIndex = i;
+      break;
+    }
+  }
+
+  // Build segment bounds: each segment goes from previous target to current target
+  // Segment 1: startingTemp -> seg1.targetTemp
+  // Segment 2: seg1.targetTemp -> seg2.targetTemp
+  // etc.
+  interface SegmentBounds {
+    num: number;
+    minTemp: number;
+    maxTemp: number;
+  }
+
+  const segmentBounds: SegmentBounds[] = [];
+  let prevTemp = startingTemp ?? 70;
+
+  for (const seg of segments) {
+    if (seg.targetTemp === null) continue;
+    const minTemp = Math.min(prevTemp, seg.targetTemp);
+    const maxTemp = Math.max(prevTemp, seg.targetTemp);
+    segmentBounds.push({ num: seg.num, minTemp, maxTemp });
+    prevTemp = seg.targetTemp;
+  }
+
+  if (segmentBounds.length === 0) {
+    // Fallback: divide firing data evenly (excluding cooling)
+    const pointsPerSegment = Math.ceil((lastFiringIndex + 1) / segments.length);
+    return segments.map((seg, i) => ({
+      num: seg.num,
+      startIndex: i * pointsPerSegment,
+      endIndex: Math.min((i + 1) * pointsPerSegment - 1, lastFiringIndex),
+    }));
+  }
+
+  // For each segment, find when setPoint exceeds its target (meaning segment is done)
+  const ranges: ActualSegmentRange[] = [];
+
+  for (let segIdx = 0; segIdx < segmentBounds.length; segIdx++) {
+    const bounds = segmentBounds[segIdx];
+
+    // Segment 1 always starts at index 0
+    // Other segments start where the previous one ended
+    let startIdx = 0;
+    if (segIdx > 0 && ranges.length > 0) {
+      startIdx = ranges[segIdx - 1].endIndex + 1;
+    }
+
+    // Find end: when setPoint exceeds this segment's target temp
+    // (meaning we've moved on to the next segment)
+    // Cap at lastFiringIndex to exclude cooling data
+    let endIdx = lastFiringIndex;
+    const targetTemp = bounds.maxTemp; // The segment's target is the max of its range
+
+    for (let i = startIdx; i <= lastFiringIndex; i++) {
+      const sp = data[i].setPoint;
+      // Segment ends when setPoint goes beyond its target
+      if (sp !== null && sp > targetTemp + 5) { // +5 for tolerance
+        endIdx = Math.max(startIdx, i - 1);
         break;
       }
     }
 
-    if (expectedTemp === null && expectedProfile.length > 0) {
-      const last = expectedProfile[expectedProfile.length - 1];
-      if (minutesFromStart >= last.minutesFromStart) {
-        expectedTemp = last.expectedTemp;
-      }
-    }
+    ranges.push({
+      num: bounds.num,
+      startIndex: startIdx,
+      endIndex: endIdx,
+    });
+  }
 
-    return { ...point, expectedTemp };
-  });
+  return ranges;
 }
 
 export function FiringDetail() {
   const { id } = useParams<{ id: string }>();
+  const { status: kilnStatus } = useKilnStatusContext();
   const [data, setData] = useState<ChartData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showExpected, setShowExpected] = useState(true);
 
   useEffect(() => {
     async function fetchData() {
@@ -126,7 +324,7 @@ export function FiringDetail() {
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-kiln-600" />
+        <Loader2 className="w-6 h-6 text-kiln-600 animate-spin" />
       </div>
     );
   }
@@ -144,22 +342,48 @@ export function FiringDetail() {
 
   const { session, data: chartData, segments } = data;
 
-  // Generate expected profile from segments
-  const startTemp = chartData.length > 0
-    ? Math.round(((chartData[0].t1 ?? 70) + (chartData[0].t2 ?? 70) + (chartData[0].t3 ?? 70)) / 3)
-    : 70;
-  const expectedProfile = generateExpectedProfile(segments, startTemp);
+  // Generate expected profile from segments using actual starting temp from Bartlett API
+  const expectedProfile = generateExpectedProfile(segments, session.startingTemp);
   const startTime = new Date(session.startedAt);
+  const isComplete = session.endedAt !== null;
 
-  // Merge expected with actual data
-  const dataWithExpected = mergeExpectedWithActual(chartData, expectedProfile, startTime);
+  // Build chart data with projected expected temps (only project if showing expected)
+  const dataWithExpected = buildChartDataWithProjection(
+    chartData,
+    expectedProfile,
+    startTime,
+    isComplete || !showExpected
+  );
 
-  // Format data for chart
-  const formattedData = dataWithExpected.map((point) => ({
+  // Format data for chart - use unique time keys to handle multi-day firings
+  // Include date in time key to avoid duplicates across days
+  const formattedData = dataWithExpected.map((point, index) => ({
     ...point,
-    time: format(new Date(point.timestamp), 'HH:mm'),
-    fullTime: format(new Date(point.timestamp), 'MMM d, HH:mm'),
+    time: format(new Date(point.timestamp), 'h:mm a'),
+    fullTime: format(new Date(point.timestamp), 'MMM d, h:mm a'),
+    // Unique key for ReferenceArea - combines index with time for uniqueness
+    timeKey: `${index}`,
   }));
+
+  // Detect actual segment boundaries from the data (based on setPoint changes)
+  const actualSegmentRanges = detectActualSegmentRanges(chartData, segments, session.startingTemp);
+
+  // Map segment ranges to timeKey values for ReferenceArea
+  const segmentChartRanges = actualSegmentRanges.map((range) => ({
+    num: range.num,
+    startKey: `${range.startIndex}`,
+    endKey: `${range.endIndex}`,
+  }));
+
+  // Colors for segment highlighting (alternating with low opacity)
+  const segmentColors = [
+    { fill: 'rgba(59, 130, 246, 0.08)', stroke: '#3b82f6' },   // blue
+    { fill: 'rgba(16, 185, 129, 0.08)', stroke: '#10b981' },   // green
+    { fill: 'rgba(139, 92, 246, 0.08)', stroke: '#8b5cf6' },   // purple
+    { fill: 'rgba(249, 115, 22, 0.08)', stroke: '#f97316' },   // orange
+    { fill: 'rgba(236, 72, 153, 0.08)', stroke: '#ec4899' },   // pink
+    { fill: 'rgba(20, 184, 166, 0.08)', stroke: '#14b8a6' },   // teal
+  ];
 
   return (
     <div className="space-y-6">
@@ -169,32 +393,85 @@ export function FiringDetail() {
           to="/history"
           className="p-2 rounded-full hover:bg-gray-100"
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-          </svg>
+          <ChevronLeft className="w-5 h-5" />
         </Link>
         <div>
           <h2 className="text-xl font-bold text-gray-900">
             {session.programName || 'Unknown Program'}
           </h2>
-          <p className="text-sm text-gray-500">
-            {format(new Date(session.startedAt), 'MMMM d, yyyy h:mm a')}
+          <p className="text-sm text-gray-500 flex items-center gap-1">
+            <Calendar className="w-3.5 h-3.5" />
+            {format(new Date(session.startedAt), 'MMMM d, yyyy, h:mm a')}
           </p>
         </div>
       </div>
 
       {/* Chart */}
       <div className="bg-white rounded-lg shadow p-4">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Temperature Profile</h3>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold text-gray-900">Temperature Profile</h3>
+          <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
+            <span>Show Expected</span>
+            <button
+              onClick={() => setShowExpected(!showExpected)}
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                showExpected ? 'bg-pink-500' : 'bg-gray-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                  showExpected ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </label>
+        </div>
         <div className="h-80">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={formattedData}>
+              {/* Segment highlight areas with labels */}
+              {segmentChartRanges.map((range, idx) => {
+                const color = segmentColors[idx % segmentColors.length];
+                return (
+                  <ReferenceArea
+                    key={`seg-area-${range.num}`}
+                    x1={range.startKey}
+                    x2={range.endKey}
+                    fill={color.fill}
+                    fillOpacity={1}
+                    label={{
+                      value: `S${range.num}`,
+                      position: 'insideTopLeft',
+                      fill: color.stroke,
+                      fontSize: 10,
+                      fontWeight: 600,
+                    }}
+                  />
+                );
+              })}
+              {/* Segment boundary lines */}
+              {segmentChartRanges.map((range, idx) => {
+                const color = segmentColors[idx % segmentColors.length];
+                return (
+                  <ReferenceLine
+                    key={`seg-line-${range.num}`}
+                    x={range.startKey}
+                    stroke={color.stroke}
+                    strokeWidth={1.5}
+                    strokeOpacity={0.6}
+                  />
+                );
+              })}
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis
-                dataKey="time"
+                dataKey="timeKey"
                 stroke="#6b7280"
                 fontSize={12}
                 interval="preserveStartEnd"
+                tickFormatter={(value) => {
+                  const idx = parseInt(value, 10);
+                  return formattedData[idx]?.time ?? value;
+                }}
               />
               <YAxis
                 stroke="#6b7280"
@@ -206,16 +483,24 @@ export function FiringDetail() {
                 content={({ active, payload }) => {
                   if (active && payload && payload.length) {
                     const data = payload[0].payload;
+                    const isProjected = data.isProjected;
                     return (
                       <div className="bg-white shadow-lg rounded p-3 border">
-                        <p className="text-sm font-medium">{data.fullTime}</p>
-                        <p className="text-sm text-blue-600">Zone 1: {data.t1}°F</p>
-                        <p className="text-sm text-green-600">Zone 2: {data.t2}°F</p>
-                        <p className="text-sm text-purple-600">Zone 3: {data.t3}°F</p>
-                        {data.setPoint && (
-                          <p className="text-sm text-orange-600">Target: {data.setPoint}°F</p>
+                        <p className="text-sm font-medium">
+                          {data.fullTime}
+                          {isProjected && <span className="text-gray-400 ml-1">(projected)</span>}
+                        </p>
+                        {!isProjected && (
+                          <>
+                            <p className="text-sm text-blue-600">Zone 1: {data.t1}°F</p>
+                            <p className="text-sm text-green-600">Zone 2: {data.t2}°F</p>
+                            <p className="text-sm text-purple-600">Zone 3: {data.t3}°F</p>
+                            {data.setPoint && (
+                              <p className="text-sm text-orange-600">Target: {data.setPoint}°F</p>
+                            )}
+                          </>
                         )}
-                        {data.expectedTemp && (
+                        {showExpected && data.expectedTemp && (
                           <p className="text-sm text-pink-600">Expected: {data.expectedTemp}°F</p>
                         )}
                       </div>
@@ -226,7 +511,7 @@ export function FiringDetail() {
               />
               <Legend />
               <Line
-                type="monotone"
+                type="linear"
                 dataKey="t1"
                 name="Zone 1"
                 stroke="#3b82f6"
@@ -234,7 +519,7 @@ export function FiringDetail() {
                 dot={false}
               />
               <Line
-                type="monotone"
+                type="linear"
                 dataKey="t2"
                 name="Zone 2"
                 stroke="#10b981"
@@ -242,7 +527,7 @@ export function FiringDetail() {
                 dot={false}
               />
               <Line
-                type="monotone"
+                type="linear"
                 dataKey="t3"
                 name="Zone 3"
                 stroke="#8b5cf6"
@@ -258,15 +543,17 @@ export function FiringDetail() {
                 strokeDasharray="5 5"
                 dot={false}
               />
-              <Line
-                type="monotone"
-                dataKey="expectedTemp"
-                name="Expected"
-                stroke="#ec4899"
-                strokeWidth={2}
-                strokeDasharray="3 3"
-                dot={false}
-              />
+              {showExpected && (
+                <Line
+                  type="linear"
+                  dataKey="expectedTemp"
+                  name="Expected"
+                  stroke="#ec4899"
+                  strokeWidth={2}
+                  strokeDasharray="3 3"
+                  dot={false}
+                />
+              )}
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -274,45 +561,15 @@ export function FiringDetail() {
 
       {/* Program segments */}
       {segments.length > 0 && (
-        <div className="bg-white rounded-lg shadow p-4">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Program Segments</h3>
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead>
-                <tr>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
-                    Segment
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
-                    Ramp
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
-                    Target
-                  </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">
-                    Hold
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                {segments.map((seg) => (
-                  <tr key={seg.num}>
-                    <td className="px-4 py-2 text-sm text-gray-900">{seg.num}</td>
-                    <td className="px-4 py-2 text-sm text-gray-500">
-                      {seg.rampRate}°F/hr
-                    </td>
-                    <td className="px-4 py-2 text-sm text-gray-500">
-                      {seg.targetTemp}°F
-                    </td>
-                    <td className="px-4 py-2 text-sm text-gray-500">
-                      {seg.holdMinutes > 0 ? `${seg.holdMinutes}m` : '--'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <ProgramSegmentsTable
+          segments={segments}
+          isActiveSession={kilnStatus?.activeSessionId === id}
+          isSessionComplete={isComplete}
+          currentSegmentStr={kilnStatus?.status.segment ?? null}
+          currentTemp={kilnStatus?.status.temperatures.average}
+          holdRemaining={kilnStatus?.status.holdRemaining ?? null}
+          startingTemp={session.startingTemp}
+        />
       )}
 
       {/* Export button */}
@@ -322,11 +579,223 @@ export function FiringDetail() {
           className="inline-flex items-center gap-2 px-4 py-2 bg-kiln-600 text-white rounded-lg hover:bg-kiln-700 transition-colors"
           download
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
+          <Download className="w-5 h-5" />
           Export CSV
         </a>
+      </div>
+    </div>
+  );
+}
+
+interface ProgramSegmentsTableProps {
+  segments: ChartData['segments'];
+  isActiveSession: boolean;
+  isSessionComplete: boolean;
+  currentSegmentStr: string | null;
+  currentTemp?: number;
+  holdRemaining: string | null;
+  startingTemp: number | null;
+}
+
+// Calculate segment progress percentage
+function calculateSegmentProgress(
+  seg: ChartData['segments'][0],
+  segments: ChartData['segments'],
+  phase: 'Ramp' | 'Hold',
+  currentTemp: number | undefined,
+  holdRemaining: string | null,
+  startingTemp: number | null
+): number | null {
+  if (phase === 'Hold') {
+    // For holds, calculate based on holdRemaining vs total hold time
+    if (!holdRemaining || seg.holdMinutes <= 0) return null;
+
+    // Parse holdRemaining (format: "HH:MM" or "MM:SS" or just "MM")
+    const parts = holdRemaining.split(':').map(Number);
+    let remainingMinutes = 0;
+    if (parts.length === 2) {
+      remainingMinutes = parts[0] < 60 && parts[1] < 60
+        ? parts[0] + parts[1] / 60
+        : parts[0] * 60 + parts[1];
+    } else if (parts.length === 1) {
+      remainingMinutes = parts[0];
+    }
+
+    const totalMinutes = seg.holdMinutes;
+    const elapsed = totalMinutes - remainingMinutes;
+    return Math.min(100, Math.max(0, Math.round((elapsed / totalMinutes) * 100)));
+  } else {
+    // For ramps, calculate based on temperature progress
+    if (currentTemp === undefined || seg.targetTemp === null) return null;
+
+    // Get the starting temp for this segment
+    let segStartTemp = startingTemp ?? 70;
+    if (seg.num > 1) {
+      const prevSegment = segments.find(s => s.num === seg.num - 1);
+      if (prevSegment && prevSegment.targetTemp !== null) {
+        segStartTemp = prevSegment.targetTemp;
+      }
+    }
+
+    const tempDiff = seg.targetTemp - segStartTemp;
+    if (Math.abs(tempDiff) < 1) return 100;
+
+    const currentProgress = currentTemp - segStartTemp;
+    return Math.min(100, Math.max(0, Math.round((currentProgress / tempDiff) * 100)));
+  }
+}
+
+// Calculate expected duration for a segment in minutes
+function calculateSegmentDuration(
+  seg: ChartData['segments'][0],
+  segments: ChartData['segments'],
+  startingTemp: number | null
+): number {
+  let duration = 0;
+
+  if (seg.targetTemp !== null) {
+    // Get starting temp for this segment
+    let segStartTemp = startingTemp ?? 70;
+    if (seg.num > 1) {
+      const prevSegment = segments.find(s => s.num === seg.num - 1);
+      if (prevSegment && prevSegment.targetTemp !== null) {
+        segStartTemp = prevSegment.targetTemp;
+      }
+    }
+
+    // Calculate ramp time
+    const tempDiff = Math.abs(seg.targetTemp - segStartTemp);
+    const effectiveRampRate = (seg.rampRate === null || seg.rampRate === 0) ? 9999 : seg.rampRate;
+    const rampMinutes = tempDiff / (effectiveRampRate / 60);
+    duration += rampMinutes;
+  }
+
+  // Add hold time
+  duration += seg.holdMinutes;
+
+  return Math.round(duration);
+}
+
+// Format duration in minutes to human readable string
+function formatDuration(minutes: number): string {
+  if (minutes < 60) {
+    return `${minutes}m`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (mins === 0) {
+    return `${hours}h`;
+  }
+  return `${hours}h ${mins}m`;
+}
+
+function ProgramSegmentsTable({
+  segments,
+  isActiveSession,
+  isSessionComplete,
+  currentSegmentStr,
+  currentTemp,
+  holdRemaining,
+  startingTemp,
+}: ProgramSegmentsTableProps) {
+  const currentSegment = isActiveSession ? parseCurrentSegment(currentSegmentStr) : null;
+
+  return (
+    <div className="bg-white rounded-lg shadow p-3 sm:p-4">
+      <h3 className="text-lg font-semibold text-gray-900 mb-3">Program Segments</h3>
+      <div className="space-y-2">
+        {segments.map((seg) => {
+          // No segment is active if session is complete/cooling
+          const isActive = !isSessionComplete && currentSegment?.num === seg.num;
+          // If session ended (cooling/complete), all segments are completed
+          // If still firing, completed if segment number is less than current
+          const isCompleted = isSessionComplete || (currentSegment ? seg.num < currentSegment.num : false);
+          const isRamping = isActive && currentSegment?.phase === 'Ramp';
+          const isHolding = isActive && currentSegment?.phase === 'Hold';
+          const segmentProgress = isActive && currentSegment
+            ? calculateSegmentProgress(seg, segments, currentSegment.phase, currentTemp, holdRemaining, startingTemp)
+            : null;
+          const duration = calculateSegmentDuration(seg, segments, startingTemp);
+
+          return (
+            <div
+              key={seg.num}
+              className={`rounded-lg p-2.5 ${
+                isActive ? 'bg-orange-50 ring-1 ring-orange-200' :
+                isCompleted ? 'bg-green-50/50' : 'bg-gray-50'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                {/* Left: Segment number and status */}
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-5 h-5 flex items-center justify-center flex-shrink-0">
+                    {isActive && (
+                      <Play className="w-4 h-4 text-orange-500 fill-orange-500" />
+                    )}
+                    {isCompleted && (
+                      <Check className="w-4 h-4 text-green-500" />
+                    )}
+                    {!isActive && !isCompleted && (
+                      <Circle className="w-4 h-4 text-gray-300" />
+                    )}
+                  </span>
+                  <span className={`text-sm font-medium ${
+                    isActive ? 'text-orange-700' :
+                    isCompleted ? 'text-green-700' :
+                    'text-gray-500'
+                  }`}>
+                    Seg {seg.num}
+                  </span>
+                </div>
+
+                {/* Right: Progress indicator for active session */}
+                {isActiveSession && currentSegment && (
+                  <div className="flex-shrink-0">
+                    {isCompleted ? (
+                      <span className="text-xs text-green-600 font-medium">Done</span>
+                    ) : isActive && segmentProgress !== null ? (
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-12 h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-orange-500 transition-all duration-500"
+                            style={{ width: `${segmentProgress}%` }}
+                          />
+                        </div>
+                        <span className="text-xs text-orange-600 font-medium w-8">{segmentProgress}%</span>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-gray-300">--</span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Segment details row */}
+              <div className="flex items-center justify-between mt-1.5 text-xs">
+                <div className="flex items-center gap-3">
+                  <span className={`${isRamping ? 'text-orange-600 font-medium' : isCompleted ? 'text-green-600' : 'text-gray-500'}`}>
+                    {seg.rampRate === 0 || seg.rampRate === null ? 'FULL' : `${seg.rampRate}°/hr`}
+                  </span>
+                  <span className="text-gray-300">→</span>
+                  <span className={`font-medium ${isActive ? 'text-orange-600' : isCompleted ? 'text-green-600' : 'text-gray-700'}`}>
+                    {seg.targetTemp}°F
+                  </span>
+                  {seg.holdMinutes > 0 && (
+                    <>
+                      <span className="text-gray-300">•</span>
+                      <span className={`${isHolding ? 'text-orange-600 font-medium' : isCompleted ? 'text-green-600' : 'text-gray-500'}`}>
+                        hold {seg.holdMinutes}m
+                      </span>
+                    </>
+                  )}
+                </div>
+                <span className={`${isActive ? 'text-orange-500' : isCompleted ? 'text-green-500' : 'text-gray-400'}`}>
+                  ~{formatDuration(duration)}
+                </span>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

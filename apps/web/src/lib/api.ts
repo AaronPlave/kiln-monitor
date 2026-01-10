@@ -48,7 +48,13 @@ export const api = {
 
   getChartData: (id: string) =>
     fetchApi<{
-      session: { id: string; programName: string; startedAt: string; endedAt: string | null };
+      session: {
+        id: string;
+        programName: string;
+        startedAt: string;
+        endedAt: string | null;
+        startingTemp: number | null;  // Actual starting temp from Bartlett API
+      };
       data: Array<{
         timestamp: string;
         t1: number | null;
