@@ -349,7 +349,7 @@ export function Dashboard() {
       <div className="grid grid-cols-2 gap-4">
         <StatusCard
           label="Set Point"
-          value={kilnStatus.setPoint ? `${kilnStatus.setPoint}°F` : '--'}
+          value={isCooling || !kilnStatus.setPoint ? '--' : `${kilnStatus.setPoint}°F`}
         />
         <StatusCard
           label="Average Temp"
