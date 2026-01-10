@@ -67,14 +67,14 @@ export function History() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-bold text-gray-900">Firing History</h2>
+      <h2 className="text-xl font-bold text-gray-900">Firing Logs</h2>
       <p className="text-sm text-gray-500">{data.total} firings recorded</p>
 
       <div className="space-y-3">
         {data.sessions.map((session) => (
           <Link
             key={session.id}
-            to={`/history/${session.id}`}
+            to={`/logs/${session.id}`}
             className="block bg-white rounded-lg shadow p-4 hover:shadow-md transition-shadow"
           >
             <div className="flex items-start justify-between">
@@ -106,7 +106,7 @@ export function History() {
               {session.duration && (
                 <span className="flex items-center gap-1 ">
                   <Clock className="w-4 h-4" />
-                  {session.coolingDuration} total
+                  {session.duration} total
                 </span>
               )}
               {session.max_temp_reached && (

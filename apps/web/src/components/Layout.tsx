@@ -1,5 +1,5 @@
 import { Outlet, NavLink } from 'react-router-dom';
-import { BarChart3, Clock, Settings, Wifi, WifiOff, Loader2 } from 'lucide-react';
+import { BarChart3, Clock, Settings, Wifi, WifiOff, Loader2, Logs } from 'lucide-react';
 import { useKilnStatusContext } from '../context/KilnStatusContext';
 import { formatDistanceToNow } from 'date-fns';
 
@@ -66,7 +66,7 @@ export function Layout() {
             </NavLink>
 
             <NavLink
-              to="/history"
+              to="/logs"
               className={({ isActive }) =>
                 `flex flex-col items-center px-4 font-medium py-2 text-sm rounded-lg transition-colors ${
                   isActive
@@ -75,8 +75,8 @@ export function Layout() {
                 }`
               }
             >
-              <Clock className="w-6 h-6" />
-              <span className="mt-1">History</span>
+              <Logs className="w-6 h-6" />
+              <span className="mt-1">Logs</span>
             </NavLink>
 
             <NavLink

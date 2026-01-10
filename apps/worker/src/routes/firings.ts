@@ -1,5 +1,5 @@
 /**
- * Firing history API routes
+ * Firing logs API routes
  */
 
 import { Hono } from 'hono';
@@ -50,13 +50,22 @@ firingRoutes.get('/', async (c) => {
           );
         }
 
-        // Total duration: use cooled_at if available, otherwise ended_at
-        const endTime = session.cooled_at || session.ended_at;
-        const duration = endTime
-          ? formatDuration(
-              new Date(endTime).getTime() - new Date(session.started_at).getTime()
-            )
-          : null;
+        // Total duration: cooled_at if complete, now if still cooling, ended_at otherwise
+        let duration: string | null = null;
+        if (session.cooled_at) {
+          // Complete - use cooled_at
+          duration = formatDuration(
+            new Date(session.cooled_at).getTime() - new Date(session.started_at).getTime()
+          );
+        } else if (session.status === 'cooling' && session.ended_at) {
+          // Still cooling - calculate from started_at to now
+          duration = formatDuration(Date.now() - new Date(session.started_at).getTime());
+        } else if (session.ended_at) {
+          // Ended but not cooling - use ended_at
+          duration = formatDuration(
+            new Date(session.ended_at).getTime() - new Date(session.started_at).getTime()
+          );
+        }
 
         return {
           ...session,

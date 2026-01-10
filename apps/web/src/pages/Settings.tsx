@@ -86,7 +86,7 @@ export function Settings() {
         <h3 className="text-sm font-medium text-blue-800">Tip</h3>
         <p className="text-sm text-blue-700 mt-1">
           This app automatically logs kiln data every minute during firings.
-          All data is stored persistently and can be viewed in the History tab.
+          All data is stored persistently and can be viewed in the Logs tab.
         </p>
       </div>
     </div>

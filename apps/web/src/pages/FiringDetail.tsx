@@ -333,8 +333,8 @@ export function FiringDetail() {
     return (
       <div className="bg-red-50 border border-red-200 rounded-lg p-4">
         <p className="text-red-700">{error || 'Firing not found'}</p>
-        <Link to="/history" className="mt-2 text-sm text-red-600 underline">
-          Back to history
+        <Link to="/logs" className="mt-2 text-sm text-red-600 underline">
+          Back to logs
         </Link>
       </div>
     );
@@ -390,7 +390,7 @@ export function FiringDetail() {
       {/* Back button and header */}
       <div className="flex items-center gap-4">
         <Link
-          to="/history"
+          to="/logs"
           className="p-2 rounded-full hover:bg-gray-100"
         >
           <ChevronLeft className="w-5 h-5" />

@@ -263,7 +263,7 @@ export function Dashboard() {
           {chartData.length > 0 && <MiniChart data={chartData} minutes={15} />}
           {activeSessionId && (
             <Link
-              to={`/history/${activeSessionId}`}
+              to={`/logs/${activeSessionId}`}
               className="flex items-center justify-center gap-2 w-full bg-kiln-600 hover:bg-kiln-700 text-white font-medium py-3 px-4 rounded-lg transition-colors"
             >
               <LineChart className="w-5 h-5" />
@@ -335,7 +335,7 @@ export function Dashboard() {
           {chartData.length > 0 && <MiniChart data={chartData} minutes={30} />}
           {activeSessionId && (
             <Link
-              to={`/history/${activeSessionId}`}
+              to={`/logs/${activeSessionId}`}
               className="flex items-center justify-center gap-2 w-full bg-amber-500 hover:bg-amber-600 text-white font-medium py-3 px-4 rounded-lg transition-colors"
             >
               <LineChart className="w-5 h-5" />
