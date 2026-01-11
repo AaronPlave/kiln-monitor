@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { LineChart, Flame, CheckCircle, AlertCircle, Circle, Loader2, Snowflake } from 'lucide-react';
+import { LineChart, Flame, CheckCircle, AlertCircle, Circle, Loader2, Snowflake, Power } from 'lucide-react';
 import { format } from 'date-fns';
 import { useKilnStatusContext } from '../context/KilnStatusContext';
 import { useNotifications, useStatusNotifications } from '../hooks/useNotifications';
@@ -225,6 +225,7 @@ export function Dashboard() {
   const { kiln, status: kilnStatus, activeSessionId, activeSessionStatus } = status;
   const isFiring = kilnStatus.mode === 'Firing';
   const isCooling = activeSessionStatus === 'cooling';
+  const isIdle = !isFiring && !isCooling;
 
   return (
     <div className="space-y-6">
@@ -234,16 +235,18 @@ export function Dashboard() {
           <h2 className="text-2xl font-bold text-gray-900">{kiln.name}</h2>
           <p className="text-sm text-gray-500">SN: {kiln.serialNumber}</p>
         </div>
-        <StatusBadge mode={kilnStatus.mode} sessionStatus={status.activeSessionStatus} />
+        <StatusBadge mode={kilnStatus.mode} sessionStatus={status.activeSessionStatus} isIdle={isIdle} />
       </div>
 
-      {/* Temperature display */}
-      <TemperatureDisplay
-        t1={kilnStatus.temperatures.t1}
-        t2={kilnStatus.temperatures.t2}
-        t3={kilnStatus.temperatures.t3}
-        setPoint={kilnStatus.setPoint}
-      />
+      {/* Temperature display (hide when idle) */}
+      {!isIdle && (
+        <TemperatureDisplay
+          t1={kilnStatus.temperatures.t1}
+          t2={kilnStatus.temperatures.t2}
+          t3={kilnStatus.temperatures.t3}
+          setPoint={kilnStatus.setPoint}
+        />
+      )}
 
       {/* Firing info (only show when firing) */}
       {isFiring && (
@@ -270,6 +273,19 @@ export function Dashboard() {
               View Live Chart
             </Link>
           )}
+        </div>
+      )}
+
+      {/* Idle state (show when not firing and not cooling) */}
+      {isIdle && (
+        <div className="bg-white rounded-lg shadow p-4 space-y-3">
+          <div className="flex items-center justify-center gap-3 py-4">
+            <Power className="w-8 h-8 text-gray-400" />
+            <div className="text-center">
+              <p className="text-lg font-medium text-gray-700">Kiln is idle</p>
+              <p className="text-sm text-gray-500">No active firing session</p>
+            </div>
+          </div>
         </div>
       )}
 
@@ -345,17 +361,19 @@ export function Dashboard() {
         </div>
       )}
 
-      {/* Status cards */}
-      <div className="grid grid-cols-2 gap-4">
-        <StatusCard
-          label="Set Point"
-          value={isCooling || !kilnStatus.setPoint ? '--' : `${kilnStatus.setPoint}°F`}
-        />
-        <StatusCard
-          label="Average Temp"
-          value={`${kilnStatus.temperatures.average}°F`}
-        />
-      </div>
+      {/* Status cards (hide when idle) */}
+      {!isIdle && (
+        <div className="grid grid-cols-2 gap-4">
+          <StatusCard
+            label="Set Point"
+            value={isCooling || !kilnStatus.setPoint ? '--' : `${kilnStatus.setPoint}°F`}
+          />
+          <StatusCard
+            label="Average Temp"
+            value={`${kilnStatus.temperatures.average}°F`}
+          />
+        </div>
+      )}
 
       {/* Error display */}
       {kilnStatus.error && (
@@ -368,9 +386,9 @@ export function Dashboard() {
   );
 }
 
-function StatusBadge({ mode, sessionStatus }: { mode: string; sessionStatus?: string | null }) {
-  // If we have a cooling session, show Cooling instead of Complete
-  const displayMode = sessionStatus === 'cooling' ? 'Cooling' : mode;
+function StatusBadge({ mode, sessionStatus, isIdle }: { mode: string; sessionStatus?: string | null; isIdle?: boolean }) {
+  // Priority: idle > cooling > mode
+  const displayMode = isIdle ? 'Idle' : sessionStatus === 'cooling' ? 'Cooling' : mode;
 
   const config: Record<string, { color: string; icon: React.ReactNode }> = {
     Firing: {
