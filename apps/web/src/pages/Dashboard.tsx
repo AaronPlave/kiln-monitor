@@ -178,18 +178,28 @@ export function Dashboard() {
     ? Math.floor((Date.now() - sessionStartTime.getTime()) / 60000)
     : null;
 
-  // Calculate schedule deviation
+  // Calculate schedule deviation using controller's setpoint as the expected temp.
+  // The setpoint is what the kiln controller actually expects right now, which accounts
+  // for initialization delays and real ramp timing (unlike our linear interpolation model).
   const scheduleDeviation = (() => {
-    if (!status || !sessionStartTime || segments.length === 0 || elapsedMinutes === null) return null;
+    if (!status || segments.length === 0) return null;
 
-    // Generate expected profile using actual starting temp from Bartlett API
-    const expectedProfile = generateExpectedProfile(segments, startingTemp);
-    const expected = getExpectedAtMinute(elapsedMinutes, expectedProfile);
+    const setPoint = status.status.setPoint;
+    if (!setPoint) return null;
 
-    if (!expected || expected.rampRate === 0) return null;
+    // Parse current segment to determine phase and ramp rate
+    const segmentStr = status.status.segment;
+    if (!segmentStr) return null;
+
+    const match = segmentStr.match(/(Ramp|Hold)\s+(\d+)\s+of\s+(\d+)/i);
+    if (!match || match[1].toLowerCase() === 'hold') return null;
+
+    const segNum = parseInt(match[2], 10);
+    const segment = segments.find(s => s.num === segNum);
+    if (!segment?.rampRate || segment.rampRate === 0) return null;
 
     const actualTemp = status.status.temperatures.average;
-    return calculateScheduleDeviation(actualTemp, expected.expectedTemp, expected.rampRate);
+    return calculateScheduleDeviation(actualTemp, setPoint, segment.rampRate);
   })();
 
   if (loading) {
