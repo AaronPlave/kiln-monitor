@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
   LineChart,
@@ -384,6 +384,7 @@ export function FiringDetail() {
   const [refAreaLeft, setRefAreaLeft] = useState<string | null>(null);
   const [refAreaRight, setRefAreaRight] = useState<string | null>(null);
   const [isSelecting, setIsSelecting] = useState(false);
+  const dragStartRef = useRef<string | null>(null);
 
   useEffect(() => {
     async function fetchData() {
@@ -454,22 +455,27 @@ export function FiringDetail() {
     }
   };
 
-  // Zoom handlers
+  // Zoom handlers — use a ref for the drag start point to avoid re-renders on simple clicks
   const handleMouseDown = (e: { activeLabel?: string }) => {
     if (e?.activeLabel) {
-      setRefAreaLeft(e.activeLabel);
-      setRefAreaRight(e.activeLabel);
-      setIsSelecting(true);
+      dragStartRef.current = e.activeLabel;
     }
   };
 
   const handleMouseMove = (e: { activeLabel?: string }) => {
-    if (isSelecting && e?.activeLabel) {
+    if (dragStartRef.current && e?.activeLabel) {
+      // Only start visual selection once mouse moves after mouseDown
+      if (!isSelecting) {
+        setRefAreaLeft(dragStartRef.current);
+        setIsSelecting(true);
+      }
       setRefAreaRight(e.activeLabel);
     }
   };
 
   const handleMouseUp = () => {
+    dragStartRef.current = null;
+
     if (!isSelecting || !refAreaLeft || !refAreaRight) {
       setIsSelecting(false);
       return;
@@ -690,7 +696,7 @@ export function FiringDetail() {
         <p className="text-xs text-gray-400 mb-2">
           Tip: Drag to zoom{isZoomed ? " • Double-click to reset" : ""} • ⌘+click to add note
         </p>
-        <div className="h-80" onDoubleClick={handleDoubleClick}>
+        <div className="h-80 select-none" onDoubleClick={handleDoubleClick}>
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={formattedData}
