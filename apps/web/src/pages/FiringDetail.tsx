@@ -579,11 +579,14 @@ export function FiringDetail() {
   );
 
   // Map segment ranges to timeKey values for ReferenceArea
-  const segmentChartRanges = actualSegmentRanges.map((range) => ({
-    num: range.num,
-    startKey: `${range.startIndex}`,
-    endKey: `${range.endIndex}`,
-  }));
+  // Filter out segments that haven't been reached yet (startIndex > endIndex)
+  const segmentChartRanges = actualSegmentRanges
+    .filter((range) => range.startIndex <= range.endIndex && range.startIndex < chartData.length)
+    .map((range) => ({
+      num: range.num,
+      startKey: `${range.startIndex}`,
+      endKey: `${range.endIndex}`,
+    }));
 
   // Colors for segment highlighting (alternating with low opacity)
   const segmentColors = [
