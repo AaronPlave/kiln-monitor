@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { LineChart, Flame, CheckCircle, AlertCircle, Circle, Loader2, Snowflake, Power } from 'lucide-react';
+import { LineChart, Flame, CheckCircle, AlertCircle, Circle, Loader2, Snowflake, Power, PowerOff } from 'lucide-react';
 import { format } from 'date-fns';
 import { useKilnStatusContext } from '../context/KilnStatusContext';
 import { useNotifications, useStatusNotifications } from '../hooks/useNotifications';
@@ -266,7 +266,7 @@ export function Dashboard() {
           {chartData.length > 0 && <MiniChart data={chartData} minutes={15} />}
           {activeSessionId && (
             <Link
-              to={`/logs/${activeSessionId}`}
+              to={`/firings/${activeSessionId}`}
               className="flex items-center justify-center gap-2 w-full bg-kiln-600 hover:bg-kiln-700 text-white font-medium py-3 px-4 rounded-lg transition-colors"
             >
               <LineChart className="w-5 h-5" />
@@ -280,7 +280,7 @@ export function Dashboard() {
       {isIdle && (
         <div className="bg-white rounded-lg shadow p-4 space-y-3">
           <div className="flex items-center justify-center gap-3 py-4">
-            <Power className="w-8 h-8 text-gray-400" />
+            <PowerOff className="w-8 h-8 text-gray-400" />
             <div className="text-center">
               <p className="text-lg font-medium text-gray-700">Kiln is idle</p>
               <p className="text-sm text-gray-500">No active firing session</p>
@@ -351,7 +351,7 @@ export function Dashboard() {
           {chartData.length > 0 && <MiniChart data={chartData} minutes={30} />}
           {activeSessionId && (
             <Link
-              to={`/logs/${activeSessionId}`}
+              to={`/firings/${activeSessionId}`}
               className="flex items-center justify-center gap-2 w-full bg-amber-500 hover:bg-amber-600 text-white font-medium py-3 px-4 rounded-lg transition-colors"
             >
               <LineChart className="w-5 h-5" />

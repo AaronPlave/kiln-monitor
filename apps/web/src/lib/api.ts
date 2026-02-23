@@ -6,6 +6,9 @@ import type {
   KilnStatusResponse,
   FiringListResponse,
   FiringDetailResponse,
+  CreateNoteRequest,
+  UpdateNoteRequest,
+  NoteResponse,
 } from '@kiln-monitor/shared';
 
 // Always use production API (has the real data)
@@ -79,4 +82,25 @@ export const api = {
 
   exportFiring: (id: string, format: 'csv' | 'json' = 'csv') =>
     `${API_BASE}/firings/${id}/export?format=${format}`,
+
+  // Notes
+  getNotes: (firingId: string) =>
+    fetchApi<NoteResponse[]>(`/firings/${firingId}/notes`),
+
+  createNote: (firingId: string, data: CreateNoteRequest) =>
+    fetchApi<NoteResponse>(`/firings/${firingId}/notes`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateNote: (firingId: string, noteId: number, data: UpdateNoteRequest) =>
+    fetchApi<NoteResponse>(`/firings/${firingId}/notes/${noteId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  deleteNote: (firingId: string, noteId: number) =>
+    fetchApi<{ success: boolean }>(`/firings/${firingId}/notes/${noteId}`, {
+      method: 'DELETE',
+    }),
 };

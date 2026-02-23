@@ -5,7 +5,7 @@
 import { Hono } from 'hono';
 import type { Env } from '../index';
 import { Database } from '../lib/db';
-import type { FiringListResponse, FiringDetailResponse, ChartDataPoint } from '@kiln-monitor/shared';
+import type { FiringListResponse, FiringDetailResponse, ChartDataPoint, CreateNoteRequest, UpdateNoteRequest, NoteResponse } from '@kiln-monitor/shared';
 
 export const firingRoutes = new Hono<{ Bindings: Env }>();
 
@@ -24,10 +24,11 @@ firingRoutes.get('/', async (c) => {
     const offset = (page - 1) * pageSize;
     const { sessions, total } = await db.getFiringSessions(kilnId, pageSize, offset);
 
-    // Add data point counts and duration calculations
+    // Add data point counts, note counts, and duration calculations
     const sessionsWithStats = await Promise.all(
       sessions.map(async (session) => {
         const logs = await db.getTemperatureLogs(session.id);
+        const noteCount = await db.getNoteCount(session.id);
 
         // Calculate firing duration (started_at to ended_at)
         const firingDuration = session.ended_at
@@ -70,6 +71,7 @@ firingRoutes.get('/', async (c) => {
         return {
           ...session,
           dataPointCount: logs.length,
+          noteCount,
           duration,
           firingDuration,
           coolingDuration,
@@ -328,3 +330,156 @@ function formatDuration(ms: number): string {
   }
   return `${minutes}m`;
 }
+
+// ============ Notes Endpoints ============
+
+/**
+ * GET /api/firings/:id/notes
+ * List all notes for a firing session
+ */
+firingRoutes.get('/:id/notes', async (c) => {
+  try {
+    const db = new Database(c.env.DB);
+    const id = c.req.param('id');
+
+    const session = await db.getFiringSession(id);
+    if (!session) {
+      return c.json({ error: 'Firing session not found' }, 404);
+    }
+
+    const notes = await db.getNotes(id);
+    const response: NoteResponse[] = notes.map((note) => ({
+      id: note.id,
+      timestamp: note.timestamp,
+      content: note.content,
+      createdAt: note.created_at,
+      updatedAt: note.updated_at,
+    }));
+
+    return c.json(response);
+  } catch (error) {
+    console.error('Error fetching notes:', error);
+    return c.json({ error: 'Failed to fetch notes' }, 500);
+  }
+});
+
+/**
+ * POST /api/firings/:id/notes
+ * Create a new note for a firing session
+ */
+firingRoutes.post('/:id/notes', async (c) => {
+  try {
+    const db = new Database(c.env.DB);
+    const sessionId = c.req.param('id');
+    const body = await c.req.json<CreateNoteRequest>();
+
+    const session = await db.getFiringSession(sessionId);
+    if (!session) {
+      return c.json({ error: 'Firing session not found' }, 404);
+    }
+
+    if (!body.timestamp || !body.content) {
+      return c.json({ error: 'timestamp and content are required' }, 400);
+    }
+
+    const noteId = await db.createNote({
+      session_id: sessionId,
+      timestamp: body.timestamp,
+      content: body.content,
+    });
+
+    const note = await db.getNote(noteId);
+    if (!note) {
+      return c.json({ error: 'Failed to create note' }, 500);
+    }
+
+    const response: NoteResponse = {
+      id: note.id,
+      timestamp: note.timestamp,
+      content: note.content,
+      createdAt: note.created_at,
+      updatedAt: note.updated_at,
+    };
+
+    return c.json(response, 201);
+  } catch (error) {
+    console.error('Error creating note:', error);
+    return c.json({ error: 'Failed to create note' }, 500);
+  }
+});
+
+/**
+ * PUT /api/firings/:id/notes/:noteId
+ * Update a note
+ */
+firingRoutes.put('/:id/notes/:noteId', async (c) => {
+  try {
+    const db = new Database(c.env.DB);
+    const sessionId = c.req.param('id');
+    const noteId = parseInt(c.req.param('noteId'));
+    const body = await c.req.json<UpdateNoteRequest>();
+
+    const session = await db.getFiringSession(sessionId);
+    if (!session) {
+      return c.json({ error: 'Firing session not found' }, 404);
+    }
+
+    const existingNote = await db.getNote(noteId);
+    if (!existingNote || existingNote.session_id !== sessionId) {
+      return c.json({ error: 'Note not found' }, 404);
+    }
+
+    if (!body.content) {
+      return c.json({ error: 'content is required' }, 400);
+    }
+
+    await db.updateNote(noteId, body.content);
+
+    const note = await db.getNote(noteId);
+    if (!note) {
+      return c.json({ error: 'Failed to update note' }, 500);
+    }
+
+    const response: NoteResponse = {
+      id: note.id,
+      timestamp: note.timestamp,
+      content: note.content,
+      createdAt: note.created_at,
+      updatedAt: note.updated_at,
+    };
+
+    return c.json(response);
+  } catch (error) {
+    console.error('Error updating note:', error);
+    return c.json({ error: 'Failed to update note' }, 500);
+  }
+});
+
+/**
+ * DELETE /api/firings/:id/notes/:noteId
+ * Delete a note
+ */
+firingRoutes.delete('/:id/notes/:noteId', async (c) => {
+  try {
+    const db = new Database(c.env.DB);
+    const sessionId = c.req.param('id');
+    const noteId = parseInt(c.req.param('noteId'));
+
+    const session = await db.getFiringSession(sessionId);
+    if (!session) {
+      return c.json({ error: 'Firing session not found' }, 404);
+    }
+
+    const existingNote = await db.getNote(noteId);
+    if (!existingNote || existingNote.session_id !== sessionId) {
+      return c.json({ error: 'Note not found' }, 404);
+    }
+
+    await db.deleteNote(noteId);
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Error deleting note:', error);
+    return c.json({ error: 'Failed to delete note' }, 500);
+  }
+});

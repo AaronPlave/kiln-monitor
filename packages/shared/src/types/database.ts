@@ -59,8 +59,18 @@ export interface ProgramSegment {
   hold_minutes: number;
 }
 
+export interface FiringNote {
+  id: number;
+  session_id: string;
+  timestamp: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
 // Insert types (without auto-generated fields)
 export type KilnInsert = Omit<Kiln, 'created_at'>;
 export type FiringSessionInsert = Omit<FiringSession, 'id'> & { id?: string };
 export type TemperatureLogInsert = Omit<TemperatureLog, 'id'>;
 export type ProgramSegmentInsert = Omit<ProgramSegment, 'id'>;
+export type FiringNoteInsert = Omit<FiringNote, 'id' | 'created_at' | 'updated_at'>;

@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useState, useEffect } from "react";
+import { useParams, Link } from "react-router-dom";
 import {
   LineChart,
   Line,
@@ -11,11 +11,26 @@ import {
   ResponsiveContainer,
   ReferenceArea,
   ReferenceLine,
-} from 'recharts';
-import { format } from 'date-fns';
-import { ChevronLeft, Download, Play, Check, Circle, Loader2, Calendar } from 'lucide-react';
-import { api } from '../lib/api';
-import { useKilnStatusContext } from '../context/KilnStatusContext';
+} from "recharts";
+import { format } from "date-fns";
+import {
+  ChevronLeft,
+  Download,
+  Play,
+  Check,
+  Circle,
+  Loader2,
+  Calendar,
+  Eye,
+  EyeOff,
+  StickyNote,
+  ZoomOut,
+} from "lucide-react";
+import { api } from "../lib/api";
+import { useKilnStatusContext } from "../context/KilnStatusContext";
+import { NotesSection } from "../components/NotesSection";
+import { NoteModal } from "../components/NoteModal";
+import type { NoteResponse } from "@kiln-monitor/shared";
 
 interface ChartData {
   session: {
@@ -23,7 +38,7 @@ interface ChartData {
     programName: string;
     startedAt: string;
     endedAt: string | null;
-    startingTemp: number | null;  // Actual starting temp from Bartlett API
+    startingTemp: number | null; // Actual starting temp from Bartlett API
   };
   data: Array<{
     timestamp: string;
@@ -47,7 +62,7 @@ interface ExpectedPoint {
 }
 
 function generateExpectedProfile(
-  segments: ChartData['segments'],
+  segments: ChartData["segments"],
   startingTemp: number | null
 ): ExpectedPoint[] {
   const points: ExpectedPoint[] = [];
@@ -67,23 +82,33 @@ function generateExpectedProfile(
     const tempDiff = segment.targetTemp - currentTemp;
 
     // Handle ramp rate: 0 or null means "FULL" (instant/very fast ramp)
-    const effectiveRampRate = (segment.rampRate === null || segment.rampRate === 0)
-      ? 9999
-      : segment.rampRate;
+    const effectiveRampRate =
+      segment.rampRate === null || segment.rampRate === 0
+        ? 9999
+        : segment.rampRate;
 
     const rampMinutes = Math.abs(tempDiff) / (effectiveRampRate / 60);
 
     if (rampMinutes > 0.1) {
       currentMinutes += rampMinutes;
-      points.push({ minutesFromStart: currentMinutes, expectedTemp: segment.targetTemp });
+      points.push({
+        minutesFromStart: currentMinutes,
+        expectedTemp: segment.targetTemp,
+      });
     } else if (tempDiff !== 0) {
-      points.push({ minutesFromStart: currentMinutes, expectedTemp: segment.targetTemp });
+      points.push({
+        minutesFromStart: currentMinutes,
+        expectedTemp: segment.targetTemp,
+      });
     }
 
     // Add hold time
     if (segment.holdMinutes > 0) {
       currentMinutes += segment.holdMinutes;
-      points.push({ minutesFromStart: currentMinutes, expectedTemp: segment.targetTemp });
+      points.push({
+        minutesFromStart: currentMinutes,
+        expectedTemp: segment.targetTemp,
+      });
     }
 
     currentTemp = segment.targetTemp;
@@ -102,9 +127,16 @@ function getExpectedTempAtMinute(
     const curr = expectedProfile[i];
     const next = expectedProfile[i + 1];
 
-    if (minutesFromStart >= curr.minutesFromStart && minutesFromStart <= next.minutesFromStart) {
-      const ratio = (minutesFromStart - curr.minutesFromStart) / (next.minutesFromStart - curr.minutesFromStart);
-      return Math.round(curr.expectedTemp + ratio * (next.expectedTemp - curr.expectedTemp));
+    if (
+      minutesFromStart >= curr.minutesFromStart &&
+      minutesFromStart <= next.minutesFromStart
+    ) {
+      const ratio =
+        (minutesFromStart - curr.minutesFromStart) /
+        (next.minutesFromStart - curr.minutesFromStart);
+      return Math.round(
+        curr.expectedTemp + ratio * (next.expectedTemp - curr.expectedTemp)
+      );
     }
   }
 
@@ -117,24 +149,43 @@ function getExpectedTempAtMinute(
 }
 
 function buildChartDataWithProjection(
-  actualData: Array<{ timestamp: string; t1: number | null; t2: number | null; t3: number | null; avg: number | null; setPoint: number | null }>,
+  actualData: Array<{
+    timestamp: string;
+    t1: number | null;
+    t2: number | null;
+    t3: number | null;
+    avg: number | null;
+    setPoint: number | null;
+  }>,
   expectedProfile: ExpectedPoint[],
   startTime: Date,
   isComplete: boolean
-): Array<{ timestamp: string; t1: number | null; t2: number | null; t3: number | null; avg: number | null; setPoint: number | null; expectedTemp: number | null; isProjected?: boolean }> {
+): Array<{
+  timestamp: string;
+  t1: number | null;
+  t2: number | null;
+  t3: number | null;
+  avg: number | null;
+  setPoint: number | null;
+  expectedTemp: number | null;
+  isProjected?: boolean;
+}> {
   // Get the total expected duration (end of last segment)
-  const totalExpectedMinutes = expectedProfile.length > 0
-    ? expectedProfile[expectedProfile.length - 1].minutesFromStart
-    : 0;
+  const totalExpectedMinutes =
+    expectedProfile.length > 0
+      ? expectedProfile[expectedProfile.length - 1].minutesFromStart
+      : 0;
 
   // Add expected temp to actual data points, but only within the expected profile duration
   const result = actualData.map((point) => {
     const pointTime = new Date(point.timestamp);
-    const minutesFromStart = (pointTime.getTime() - startTime.getTime()) / 60000;
+    const minutesFromStart =
+      (pointTime.getTime() - startTime.getTime()) / 60000;
     // Only show expected temp within the firing duration (not during cooling)
-    const expectedTemp = minutesFromStart <= totalExpectedMinutes
-      ? getExpectedTempAtMinute(minutesFromStart, expectedProfile)
-      : null;
+    const expectedTemp =
+      minutesFromStart <= totalExpectedMinutes
+        ? getExpectedTempAtMinute(minutesFromStart, expectedProfile)
+        : null;
     return { ...point, expectedTemp, isProjected: false };
   });
 
@@ -148,7 +199,8 @@ function buildChartDataWithProjection(
   if (!lastActualPoint) return result;
 
   const lastActualTime = new Date(lastActualPoint.timestamp);
-  const lastActualMinutes = (lastActualTime.getTime() - startTime.getTime()) / 60000;
+  const lastActualMinutes =
+    (lastActualTime.getTime() - startTime.getTime()) / 60000;
 
   // If we haven't reached the end of the expected profile, add projected points
   if (lastActualMinutes < totalExpectedMinutes) {
@@ -157,8 +209,13 @@ function buildChartDataWithProjection(
     let currentMinutes = lastActualMinutes + intervalMinutes;
 
     while (currentMinutes <= totalExpectedMinutes) {
-      const projectedTime = new Date(startTime.getTime() + currentMinutes * 60000);
-      const expectedTemp = getExpectedTempAtMinute(currentMinutes, expectedProfile);
+      const projectedTime = new Date(
+        startTime.getTime() + currentMinutes * 60000
+      );
+      const expectedTemp = getExpectedTempAtMinute(
+        currentMinutes,
+        expectedProfile
+      );
 
       result.push({
         timestamp: projectedTime.toISOString(),
@@ -176,8 +233,11 @@ function buildChartDataWithProjection(
 
     // Ensure we have the final point
     if (currentMinutes - intervalMinutes < totalExpectedMinutes) {
-      const finalTime = new Date(startTime.getTime() + totalExpectedMinutes * 60000);
-      const finalExpectedTemp = expectedProfile[expectedProfile.length - 1].expectedTemp;
+      const finalTime = new Date(
+        startTime.getTime() + totalExpectedMinutes * 60000
+      );
+      const finalExpectedTemp =
+        expectedProfile[expectedProfile.length - 1].expectedTemp;
 
       result.push({
         timestamp: finalTime.toISOString(),
@@ -196,11 +256,13 @@ function buildChartDataWithProjection(
 }
 
 // Parse segment string like "Ramp 2 of 6" or "Hold 1 of 6" to get segment number
-function parseCurrentSegment(segmentStr: string | null): { num: number; phase: 'Ramp' | 'Hold' } | null {
+function parseCurrentSegment(
+  segmentStr: string | null
+): { num: number; phase: "Ramp" | "Hold" } | null {
   if (!segmentStr) return null;
   const match = segmentStr.match(/(Ramp|Hold)\s+(\d+)\s+of\s+\d+/i);
   if (match) {
-    return { num: parseInt(match[2], 10), phase: match[1] as 'Ramp' | 'Hold' };
+    return { num: parseInt(match[2], 10), phase: match[1] as "Ramp" | "Hold" };
   }
   return null;
 }
@@ -214,7 +276,7 @@ interface ActualSegmentRange {
 
 function detectActualSegmentRanges(
   data: Array<{ setPoint: number | null; timestamp: string }>,
-  segments: ChartData['segments'],
+  segments: ChartData["segments"],
   startingTemp: number | null
 ): ActualSegmentRange[] {
   if (data.length === 0 || segments.length === 0) return [];
@@ -282,7 +344,8 @@ function detectActualSegmentRanges(
     for (let i = startIdx; i <= lastFiringIndex; i++) {
       const sp = data[i].setPoint;
       // Segment ends when setPoint goes beyond its target
-      if (sp !== null && sp > targetTemp + 5) { // +5 for tolerance
+      if (sp !== null && sp > targetTemp + 5) {
+        // +5 for tolerance
         endIdx = Math.max(startIdx, i - 1);
         break;
       }
@@ -306,6 +369,22 @@ export function FiringDetail() {
   const [error, setError] = useState<string | null>(null);
   const [showExpected, setShowExpected] = useState(true);
 
+  // Notes state
+  const [notes, setNotes] = useState<NoteResponse[]>([]);
+  const [showNotesOnChart, setShowNotesOnChart] = useState(true);
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [selectedNoteTimestamp, setSelectedNoteTimestamp] = useState<
+    string | null
+  >(null);
+  const [hoveredNoteId, setHoveredNoteId] = useState<number | null>(null);
+
+  // Zoom state
+  const [zoomLeft, setZoomLeft] = useState<string | null>(null);
+  const [zoomRight, setZoomRight] = useState<string | null>(null);
+  const [refAreaLeft, setRefAreaLeft] = useState<string | null>(null);
+  const [refAreaRight, setRefAreaRight] = useState<string | null>(null);
+  const [isSelecting, setIsSelecting] = useState(false);
+
   useEffect(() => {
     async function fetchData() {
       if (!id) return;
@@ -313,13 +392,120 @@ export function FiringDetail() {
         const result = await api.getChartData(id);
         setData(result);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load firing data');
+        setError(
+          err instanceof Error ? err.message : "Failed to load firing data"
+        );
       } finally {
         setLoading(false);
       }
     }
     fetchData();
   }, [id]);
+
+  // Fetch notes
+  useEffect(() => {
+    async function fetchNotes() {
+      if (!id) return;
+      try {
+        const notesResult = await api.getNotes(id);
+        setNotes(notesResult);
+      } catch {
+        // Silently fail - notes are optional
+      }
+    }
+    fetchNotes();
+  }, [id]);
+
+  // Note handlers
+  const handleCreateNote = async (timestamp: string, content: string) => {
+    if (!id) return;
+    const newNote = await api.createNote(id, { timestamp, content });
+    setNotes((prev) =>
+      [...prev, newNote].sort(
+        (a, b) =>
+          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+      )
+    );
+  };
+
+  const handleUpdateNote = async (noteId: number, content: string) => {
+    if (!id) return;
+    const updatedNote = await api.updateNote(id, noteId, { content });
+    setNotes((prev) => prev.map((n) => (n.id === noteId ? updatedNote : n)));
+  };
+
+  const handleDeleteNote = async (noteId: number) => {
+    if (!id) return;
+    await api.deleteNote(id, noteId);
+    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+  };
+
+  // Handle chart click (meta+click to add note)
+  const handleChartClick = (
+    e: { activePayload?: Array<{ payload: { timestamp: string } }> },
+    event: React.MouseEvent
+  ) => {
+    if (e?.activePayload && (event.metaKey || event.ctrlKey)) {
+      const timestamp = e.activePayload[0]?.payload?.timestamp;
+      if (timestamp) {
+        setSelectedNoteTimestamp(timestamp);
+        setNoteModalOpen(true);
+      }
+    }
+  };
+
+  // Zoom handlers
+  const handleMouseDown = (e: { activeLabel?: string }) => {
+    if (e?.activeLabel) {
+      setRefAreaLeft(e.activeLabel);
+      setRefAreaRight(e.activeLabel);
+      setIsSelecting(true);
+    }
+  };
+
+  const handleMouseMove = (e: { activeLabel?: string }) => {
+    if (isSelecting && e?.activeLabel) {
+      setRefAreaRight(e.activeLabel);
+    }
+  };
+
+  const handleMouseUp = () => {
+    if (!isSelecting || !refAreaLeft || !refAreaRight) {
+      setIsSelecting(false);
+      return;
+    }
+
+    // Ensure left < right
+    let left = parseInt(refAreaLeft, 10);
+    let right = parseInt(refAreaRight, 10);
+    if (left > right) {
+      [left, right] = [right, left];
+    }
+
+    // Only zoom if selection is meaningful (more than 5 data points)
+    if (right - left > 5) {
+      setZoomLeft(String(left));
+      setZoomRight(String(right));
+    }
+
+    setRefAreaLeft(null);
+    setRefAreaRight(null);
+    setIsSelecting(false);
+  };
+
+  const handleZoomReset = () => {
+    setZoomLeft(null);
+    setZoomRight(null);
+  };
+
+  const isZoomed = zoomLeft !== null && zoomRight !== null;
+
+  // Double-click to reset zoom
+  const handleDoubleClick = () => {
+    if (isZoomed) {
+      handleZoomReset();
+    }
+  };
 
   if (loading) {
     return (
@@ -332,9 +518,9 @@ export function FiringDetail() {
   if (error || !data) {
     return (
       <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-        <p className="text-red-700">{error || 'Firing not found'}</p>
-        <Link to="/logs" className="mt-2 text-sm text-red-600 underline">
-          Back to logs
+        <p className="text-red-700">{error || "Firing not found"}</p>
+        <Link to="/firings" className="mt-2 text-sm text-red-600 underline">
+          Back to firings
         </Link>
       </div>
     );
@@ -343,9 +529,21 @@ export function FiringDetail() {
   const { session, data: chartData, segments } = data;
 
   // Generate expected profile from segments using actual starting temp from Bartlett API
-  const expectedProfile = generateExpectedProfile(segments, session.startingTemp);
+  const expectedProfile = generateExpectedProfile(
+    segments,
+    session.startingTemp
+  );
   const startTime = new Date(session.startedAt);
   const isComplete = session.endedAt !== null;
+
+  // Calculate session end time for notes: use last data point timestamp (includes cooling)
+  // or current time if session is still active
+  const sessionEndTime =
+    chartData.length > 0
+      ? new Date(chartData[chartData.length - 1].timestamp)
+      : session.endedAt
+      ? new Date(session.endedAt)
+      : null;
 
   // Build chart data with projected expected temps (only project if showing expected)
   const dataWithExpected = buildChartDataWithProjection(
@@ -357,16 +555,28 @@ export function FiringDetail() {
 
   // Format data for chart - use unique time keys to handle multi-day firings
   // Include date in time key to avoid duplicates across days
-  const formattedData = dataWithExpected.map((point, index) => ({
+  const formattedDataFull = dataWithExpected.map((point, index) => ({
     ...point,
-    time: format(new Date(point.timestamp), 'h:mm a'),
-    fullTime: format(new Date(point.timestamp), 'MMM d, h:mm a'),
+    time: format(new Date(point.timestamp), "h:mm a"),
+    fullTime: format(new Date(point.timestamp), "MMM d, h:mm a"),
     // Unique key for ReferenceArea - combines index with time for uniqueness
     timeKey: `${index}`,
   }));
 
+  // Apply zoom filtering
+  const formattedData = isZoomed
+    ? formattedDataFull.slice(
+        parseInt(zoomLeft!, 10),
+        parseInt(zoomRight!, 10) + 1
+      )
+    : formattedDataFull;
+
   // Detect actual segment boundaries from the data (based on setPoint changes)
-  const actualSegmentRanges = detectActualSegmentRanges(chartData, segments, session.startingTemp);
+  const actualSegmentRanges = detectActualSegmentRanges(
+    chartData,
+    segments,
+    session.startingTemp
+  );
 
   // Map segment ranges to timeKey values for ReferenceArea
   const segmentChartRanges = actualSegmentRanges.map((range) => ({
@@ -377,31 +587,46 @@ export function FiringDetail() {
 
   // Colors for segment highlighting (alternating with low opacity)
   const segmentColors = [
-    { fill: 'rgba(59, 130, 246, 0.08)', stroke: '#3b82f6' },   // blue
-    { fill: 'rgba(16, 185, 129, 0.08)', stroke: '#10b981' },   // green
-    { fill: 'rgba(139, 92, 246, 0.08)', stroke: '#8b5cf6' },   // purple
-    { fill: 'rgba(249, 115, 22, 0.08)', stroke: '#f97316' },   // orange
-    { fill: 'rgba(236, 72, 153, 0.08)', stroke: '#ec4899' },   // pink
-    { fill: 'rgba(20, 184, 166, 0.08)', stroke: '#14b8a6' },   // teal
+    { fill: "rgba(59, 130, 246, 0.08)", stroke: "#3b82f6" }, // blue
+    { fill: "rgba(16, 185, 129, 0.08)", stroke: "#10b981" }, // green
+    { fill: "rgba(139, 92, 246, 0.08)", stroke: "#8b5cf6" }, // purple
+    { fill: "rgba(249, 115, 22, 0.08)", stroke: "#f97316" }, // orange
+    { fill: "rgba(236, 72, 153, 0.08)", stroke: "#ec4899" }, // pink
+    { fill: "rgba(20, 184, 166, 0.08)", stroke: "#14b8a6" }, // teal
   ];
+
+  // Find timeKey for a note timestamp
+  const getTimeKeyForTimestamp = (timestamp: string): string | null => {
+    const noteTime = new Date(timestamp).getTime();
+    let closestIndex = 0;
+    let closestDiff = Infinity;
+
+    for (let i = 0; i < formattedData.length; i++) {
+      const pointTime = new Date(formattedData[i].timestamp).getTime();
+      const diff = Math.abs(pointTime - noteTime);
+      if (diff < closestDiff) {
+        closestDiff = diff;
+        closestIndex = i;
+      }
+    }
+
+    return `${closestIndex}`;
+  };
 
   return (
     <div className="space-y-6">
       {/* Back button and header */}
       <div className="flex items-center gap-4">
-        <Link
-          to="/logs"
-          className="p-2 rounded-full hover:bg-gray-100"
-        >
+        <Link to="/firings" className="p-2 rounded-full hover:bg-gray-100">
           <ChevronLeft className="w-5 h-5" />
         </Link>
         <div>
           <h2 className="text-xl font-bold text-gray-900">
-            {session.programName || 'Unknown Program'}
+            {session.programName || "Unknown Program"}
           </h2>
           <p className="text-sm text-gray-500 flex items-center gap-1">
             <Calendar className="w-3.5 h-3.5" />
-            {format(new Date(session.startedAt), 'MMMM d, yyyy, h:mm a')}
+            {format(new Date(session.startedAt), "MMMM d, yyyy, h:mm a")}
           </p>
         </div>
       </div>
@@ -409,26 +634,76 @@ export function FiringDetail() {
       {/* Chart */}
       <div className="bg-white rounded-lg shadow p-4">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-gray-900">Temperature Profile</h3>
-          <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
-            <span>Show Expected</span>
-            <button
-              onClick={() => setShowExpected(!showExpected)}
-              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                showExpected ? 'bg-pink-500' : 'bg-gray-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                  showExpected ? 'translate-x-5' : 'translate-x-1'
+          <h3 className="text-lg font-semibold text-gray-900">
+            Temperature Profile
+          </h3>
+          <div className="flex items-center gap-4">
+            {/* Zoom reset button */}
+            {isZoomed && (
+              <button
+                onClick={handleZoomReset}
+                className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors bg-gray-100 text-gray-600 hover:bg-gray-200"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+                Reset Zoom
+              </button>
+            )}
+            {/* Notes toggle */}
+            {notes.length > 0 && (
+              <button
+                onClick={() => setShowNotesOnChart(!showNotesOnChart)}
+                className={`flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors ${
+                  showNotesOnChart
+                    ? "bg-indigo-100 text-indigo-700"
+                    : "bg-gray-100 text-gray-500"
                 }`}
-              />
-            </button>
-          </label>
+              >
+                {showNotesOnChart ? (
+                  <Eye className="w-3.5 h-3.5" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5" />
+                )}
+                Notes ({notes.length})
+              </button>
+            )}
+            {/* Expected toggle */}
+            <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
+              <span>Show Expected</span>
+              <button
+                onClick={() => setShowExpected(!showExpected)}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                  showExpected ? "bg-pink-500" : "bg-gray-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                    showExpected ? "translate-x-5" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </label>
+          </div>
         </div>
-        <div className="h-80">
+        <p className="text-xs text-gray-400 mb-2">
+          Tip: Drag to zoom{isZoomed ? " • Double-click to reset" : ""} • ⌘+click to add note
+        </p>
+        <div className="h-80" onDoubleClick={handleDoubleClick}>
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={formattedData}>
+            <LineChart
+              data={formattedData}
+              onMouseDown={handleMouseDown}
+              onMouseMove={handleMouseMove}
+              onMouseUp={handleMouseUp}
+              onMouseLeave={handleMouseUp}
+              onClick={(e, event) => {
+                if (event?.nativeEvent) {
+                  handleChartClick(
+                    e,
+                    event.nativeEvent as unknown as React.MouseEvent
+                  );
+                }
+              }}
+            >
               {/* Segment highlight areas with labels */}
               {segmentChartRanges.map((range, idx) => {
                 const color = segmentColors[idx % segmentColors.length];
@@ -441,7 +716,7 @@ export function FiringDetail() {
                     fillOpacity={1}
                     label={{
                       value: `S${range.num}`,
-                      position: 'insideTopLeft',
+                      position: "insideTopLeft",
                       fill: color.stroke,
                       fontSize: 10,
                       fontWeight: 600,
@@ -462,6 +737,33 @@ export function FiringDetail() {
                   />
                 );
               })}
+              {/* Note reference lines - always render, use opacity to show/hide */}
+              {notes.map((note) => {
+                const timeKey = getTimeKeyForTimestamp(note.timestamp);
+                if (!timeKey) return null;
+                const isHovered = hoveredNoteId === note.id;
+                const isVisible = showNotesOnChart;
+                return (
+                  <ReferenceLine
+                    key={`note-${note.id}`}
+                    x={timeKey}
+                    stroke={isHovered ? "#4f46e5" : "#6366f1"}
+                    strokeWidth={isHovered ? 3 : 2}
+                    strokeDasharray={isHovered ? undefined : "4 3"}
+                    strokeOpacity={isVisible ? (isHovered ? 1 : 0.7) : 0}
+                  />
+                );
+              })}
+              {/* Selection highlight during drag */}
+              {isSelecting && refAreaLeft && refAreaRight && (
+                <ReferenceArea
+                  x1={refAreaLeft}
+                  x2={refAreaRight}
+                  fill="#6366f1"
+                  fillOpacity={0.2}
+                  strokeOpacity={0}
+                />
+              )}
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
               <XAxis
                 dataKey="timeKey"
@@ -470,13 +772,15 @@ export function FiringDetail() {
                 interval="preserveStartEnd"
                 tickFormatter={(value) => {
                   const idx = parseInt(value, 10);
-                  return formattedData[idx]?.time ?? value;
+                  // When zoomed, look up in full data since timeKey is still original index
+                  const dataSource = isZoomed ? formattedDataFull : formattedData;
+                  return dataSource[idx]?.time ?? value;
                 }}
               />
               <YAxis
                 stroke="#6b7280"
                 fontSize={12}
-                domain={[0, 'auto']}
+                domain={[0, "auto"]}
                 tickFormatter={(value) => `${value}°`}
               />
               <Tooltip
@@ -484,24 +788,61 @@ export function FiringDetail() {
                   if (active && payload && payload.length) {
                     const data = payload[0].payload;
                     const isProjected = data.isProjected;
+
+                    // Find notes at this timestamp (within 5 minutes)
+                    const pointTime = new Date(data.timestamp).getTime();
+                    const nearbyNotes = notes.filter((note) => {
+                      const noteTime = new Date(note.timestamp).getTime();
+                      return Math.abs(noteTime - pointTime) < 5 * 60 * 1000; // 2 minutes
+                    });
+
                     return (
-                      <div className="bg-white shadow-lg rounded p-3 border">
+                      <div className="bg-white shadow-lg rounded p-3 border max-w-xs">
                         <p className="text-sm font-medium">
                           {data.fullTime}
-                          {isProjected && <span className="text-gray-400 ml-1">(projected)</span>}
+                          {isProjected && (
+                            <span className="text-gray-400 ml-1">
+                              (projected)
+                            </span>
+                          )}
                         </p>
                         {!isProjected && (
                           <>
-                            <p className="text-sm text-blue-600">Zone 1: {data.t1}°F</p>
-                            <p className="text-sm text-green-600">Zone 2: {data.t2}°F</p>
-                            <p className="text-sm text-purple-600">Zone 3: {data.t3}°F</p>
+                            <p className="text-sm text-blue-600">
+                              Zone 1: {data.t1}°F
+                            </p>
+                            <p className="text-sm text-green-600">
+                              Zone 2: {data.t2}°F
+                            </p>
+                            <p className="text-sm text-purple-600">
+                              Zone 3: {data.t3}°F
+                            </p>
                             {data.setPoint && (
-                              <p className="text-sm text-orange-600">Target: {data.setPoint}°F</p>
+                              <p className="text-sm text-orange-600">
+                                Target: {data.setPoint}°F
+                              </p>
                             )}
                           </>
                         )}
                         {showExpected && data.expectedTemp && (
-                          <p className="text-sm text-pink-600">Expected: {data.expectedTemp}°F</p>
+                          <p className="text-sm text-pink-600">
+                            Expected: {data.expectedTemp}°F
+                          </p>
+                        )}
+                        {showNotesOnChart && nearbyNotes.length > 0 && (
+                          <div className="mt-2 pt-2 border-t border-gray-200">
+                            {nearbyNotes.map((note) => (
+                              <div
+                                key={note.id}
+                                className="flex items-start gap-1.5"
+                              >
+                                <StickyNote className="w-4 h-4 text-indigo-500 flex-shrink-0 mt-0.5" />
+                                <p className="text-sm text-indigo-700 whitespace-pre-wrap">
+                                  {note.content}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
                     );
@@ -559,6 +900,7 @@ export function FiringDetail() {
         </div>
       </div>
 
+     
       {/* Program segments */}
       {segments.length > 0 && (
         <ProgramSegmentsTable
@@ -572,10 +914,36 @@ export function FiringDetail() {
         />
       )}
 
+       {/* Notes section */}
+      <NotesSection
+        notes={notes}
+        firingStartTime={startTime}
+        firingEndTime={sessionEndTime}
+        onCreateNote={handleCreateNote}
+        onUpdateNote={handleUpdateNote}
+        onDeleteNote={handleDeleteNote}
+        onNoteHover={setHoveredNoteId}
+      />
+
+      {/* Note modal for chart click */}
+      <NoteModal
+        isOpen={noteModalOpen}
+        onClose={() => {
+          setNoteModalOpen(false);
+          setSelectedNoteTimestamp(null);
+        }}
+        onSave={handleCreateNote}
+        initialTimestamp={selectedNoteTimestamp ?? undefined}
+        firingStartTime={startTime}
+        firingEndTime={sessionEndTime}
+        mode="create"
+      />
+
+
       {/* Export button */}
       <div className="flex justify-center">
         <a
-          href={api.exportFiring(id!, 'csv')}
+          href={api.exportFiring(id!, "csv")}
           className="inline-flex items-center gap-2 px-4 py-2 bg-kiln-600 text-white rounded-lg hover:bg-kiln-700 transition-colors"
           download
         >
@@ -588,7 +956,7 @@ export function FiringDetail() {
 }
 
 interface ProgramSegmentsTableProps {
-  segments: ChartData['segments'];
+  segments: ChartData["segments"];
   isActiveSession: boolean;
   isSessionComplete: boolean;
   currentSegmentStr: string | null;
@@ -599,31 +967,35 @@ interface ProgramSegmentsTableProps {
 
 // Calculate segment progress percentage
 function calculateSegmentProgress(
-  seg: ChartData['segments'][0],
-  segments: ChartData['segments'],
-  phase: 'Ramp' | 'Hold',
+  seg: ChartData["segments"][0],
+  segments: ChartData["segments"],
+  phase: "Ramp" | "Hold",
   currentTemp: number | undefined,
   holdRemaining: string | null,
   startingTemp: number | null
 ): number | null {
-  if (phase === 'Hold') {
+  if (phase === "Hold") {
     // For holds, calculate based on holdRemaining vs total hold time
     if (!holdRemaining || seg.holdMinutes <= 0) return null;
 
     // Parse holdRemaining (format: "HH:MM" or "MM:SS" or just "MM")
-    const parts = holdRemaining.split(':').map(Number);
+    const parts = holdRemaining.split(":").map(Number);
     let remainingMinutes = 0;
     if (parts.length === 2) {
-      remainingMinutes = parts[0] < 60 && parts[1] < 60
-        ? parts[0] + parts[1] / 60
-        : parts[0] * 60 + parts[1];
+      remainingMinutes =
+        parts[0] < 60 && parts[1] < 60
+          ? parts[0] + parts[1] / 60
+          : parts[0] * 60 + parts[1];
     } else if (parts.length === 1) {
       remainingMinutes = parts[0];
     }
 
     const totalMinutes = seg.holdMinutes;
     const elapsed = totalMinutes - remainingMinutes;
-    return Math.min(100, Math.max(0, Math.round((elapsed / totalMinutes) * 100)));
+    return Math.min(
+      100,
+      Math.max(0, Math.round((elapsed / totalMinutes) * 100))
+    );
   } else {
     // For ramps, calculate based on temperature progress
     if (currentTemp === undefined || seg.targetTemp === null) return null;
@@ -631,7 +1003,7 @@ function calculateSegmentProgress(
     // Get the starting temp for this segment
     let segStartTemp = startingTemp ?? 70;
     if (seg.num > 1) {
-      const prevSegment = segments.find(s => s.num === seg.num - 1);
+      const prevSegment = segments.find((s) => s.num === seg.num - 1);
       if (prevSegment && prevSegment.targetTemp !== null) {
         segStartTemp = prevSegment.targetTemp;
       }
@@ -641,14 +1013,17 @@ function calculateSegmentProgress(
     if (Math.abs(tempDiff) < 1) return 100;
 
     const currentProgress = currentTemp - segStartTemp;
-    return Math.min(100, Math.max(0, Math.round((currentProgress / tempDiff) * 100)));
+    return Math.min(
+      100,
+      Math.max(0, Math.round((currentProgress / tempDiff) * 100))
+    );
   }
 }
 
 // Calculate expected duration for a segment in minutes
 function calculateSegmentDuration(
-  seg: ChartData['segments'][0],
-  segments: ChartData['segments'],
+  seg: ChartData["segments"][0],
+  segments: ChartData["segments"],
   startingTemp: number | null
 ): number {
   let duration = 0;
@@ -657,7 +1032,7 @@ function calculateSegmentDuration(
     // Get starting temp for this segment
     let segStartTemp = startingTemp ?? 70;
     if (seg.num > 1) {
-      const prevSegment = segments.find(s => s.num === seg.num - 1);
+      const prevSegment = segments.find((s) => s.num === seg.num - 1);
       if (prevSegment && prevSegment.targetTemp !== null) {
         segStartTemp = prevSegment.targetTemp;
       }
@@ -665,7 +1040,8 @@ function calculateSegmentDuration(
 
     // Calculate ramp time
     const tempDiff = Math.abs(seg.targetTemp - segStartTemp);
-    const effectiveRampRate = (seg.rampRate === null || seg.rampRate === 0) ? 9999 : seg.rampRate;
+    const effectiveRampRate =
+      seg.rampRate === null || seg.rampRate === 0 ? 9999 : seg.rampRate;
     const rampMinutes = tempDiff / (effectiveRampRate / 60);
     duration += rampMinutes;
   }
@@ -698,31 +1074,53 @@ function ProgramSegmentsTable({
   holdRemaining,
   startingTemp,
 }: ProgramSegmentsTableProps) {
-  const currentSegment = isActiveSession ? parseCurrentSegment(currentSegmentStr) : null;
+  const currentSegment = isActiveSession
+    ? parseCurrentSegment(currentSegmentStr)
+    : null;
 
   return (
     <div className="bg-white rounded-lg shadow p-3 sm:p-4">
-      <h3 className="text-lg font-semibold text-gray-900 mb-3">Program Segments</h3>
+      <h3 className="text-lg font-semibold text-gray-900 mb-3">
+        Program Segments
+      </h3>
       <div className="space-y-2">
         {segments.map((seg) => {
           // No segment is active if session is complete/cooling
-          const isActive = !isSessionComplete && currentSegment?.num === seg.num;
+          const isActive =
+            !isSessionComplete && currentSegment?.num === seg.num;
           // If session ended (cooling/complete), all segments are completed
           // If still firing, completed if segment number is less than current
-          const isCompleted = isSessionComplete || (currentSegment ? seg.num < currentSegment.num : false);
-          const isRamping = isActive && currentSegment?.phase === 'Ramp';
-          const isHolding = isActive && currentSegment?.phase === 'Hold';
-          const segmentProgress = isActive && currentSegment
-            ? calculateSegmentProgress(seg, segments, currentSegment.phase, currentTemp, holdRemaining, startingTemp)
-            : null;
-          const duration = calculateSegmentDuration(seg, segments, startingTemp);
+          const isCompleted =
+            isSessionComplete ||
+            (currentSegment ? seg.num < currentSegment.num : false);
+          const isRamping = isActive && currentSegment?.phase === "Ramp";
+          const isHolding = isActive && currentSegment?.phase === "Hold";
+          const segmentProgress =
+            isActive && currentSegment
+              ? calculateSegmentProgress(
+                  seg,
+                  segments,
+                  currentSegment.phase,
+                  currentTemp,
+                  holdRemaining,
+                  startingTemp
+                )
+              : null;
+          const duration = calculateSegmentDuration(
+            seg,
+            segments,
+            startingTemp
+          );
 
           return (
             <div
               key={seg.num}
               className={`rounded-lg p-2.5 ${
-                isActive ? 'bg-orange-50 ring-1 ring-orange-200' :
-                isCompleted ? 'bg-green-50/50' : 'bg-gray-50'
+                isActive
+                  ? "bg-orange-50 ring-1 ring-orange-200"
+                  : isCompleted
+                  ? "bg-green-50/50"
+                  : "bg-gray-50"
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -739,11 +1137,15 @@ function ProgramSegmentsTable({
                       <Circle className="w-4 h-4 text-gray-300" />
                     )}
                   </span>
-                  <span className={`text-sm font-medium ${
-                    isActive ? 'text-orange-700' :
-                    isCompleted ? 'text-green-700' :
-                    'text-gray-500'
-                  }`}>
+                  <span
+                    className={`text-sm font-medium ${
+                      isActive
+                        ? "text-orange-700"
+                        : isCompleted
+                        ? "text-green-700"
+                        : "text-gray-500"
+                    }`}
+                  >
                     Seg {seg.num}
                   </span>
                 </div>
@@ -752,7 +1154,9 @@ function ProgramSegmentsTable({
                 {isActiveSession && currentSegment && (
                   <div className="flex-shrink-0">
                     {isCompleted ? (
-                      <span className="text-xs text-green-600 font-medium">Done</span>
+                      <span className="text-xs text-green-600 font-medium">
+                        Done
+                      </span>
                     ) : isActive && segmentProgress !== null ? (
                       <div className="flex items-center gap-1.5">
                         <div className="w-12 h-1.5 bg-gray-200 rounded-full overflow-hidden">
@@ -761,7 +1165,9 @@ function ProgramSegmentsTable({
                             style={{ width: `${segmentProgress}%` }}
                           />
                         </div>
-                        <span className="text-xs text-orange-600 font-medium w-8">{segmentProgress}%</span>
+                        <span className="text-xs text-orange-600 font-medium w-8">
+                          {segmentProgress}%
+                        </span>
                       </div>
                     ) : (
                       <span className="text-xs text-gray-300">--</span>
@@ -773,23 +1179,57 @@ function ProgramSegmentsTable({
               {/* Segment details row */}
               <div className="flex items-center justify-between mt-1.5 text-xs">
                 <div className="flex items-center gap-3">
-                  <span className={`${isRamping ? 'text-orange-600 font-medium' : isCompleted ? 'text-green-600' : 'text-gray-500'}`}>
-                    {seg.rampRate === 0 || seg.rampRate === null ? 'FULL' : `${seg.rampRate}°/hr`}
+                  <span
+                    className={`${
+                      isRamping
+                        ? "text-orange-600 font-medium"
+                        : isCompleted
+                        ? "text-green-600"
+                        : "text-gray-500"
+                    }`}
+                  >
+                    {seg.rampRate === 0 || seg.rampRate === null
+                      ? "FULL"
+                      : `${seg.rampRate}°/hr`}
                   </span>
                   <span className="text-gray-300">→</span>
-                  <span className={`font-medium ${isActive ? 'text-orange-600' : isCompleted ? 'text-green-600' : 'text-gray-700'}`}>
+                  <span
+                    className={`font-medium ${
+                      isActive
+                        ? "text-orange-600"
+                        : isCompleted
+                        ? "text-green-600"
+                        : "text-gray-700"
+                    }`}
+                  >
                     {seg.targetTemp}°F
                   </span>
                   {seg.holdMinutes > 0 && (
                     <>
                       <span className="text-gray-300">•</span>
-                      <span className={`${isHolding ? 'text-orange-600 font-medium' : isCompleted ? 'text-green-600' : 'text-gray-500'}`}>
+                      <span
+                        className={`${
+                          isHolding
+                            ? "text-orange-600 font-medium"
+                            : isCompleted
+                            ? "text-green-600"
+                            : "text-gray-500"
+                        }`}
+                      >
                         hold {seg.holdMinutes}m
                       </span>
                     </>
                   )}
                 </div>
-                <span className={`${isActive ? 'text-orange-500' : isCompleted ? 'text-green-500' : 'text-gray-400'}`}>
+                <span
+                  className={`${
+                    isActive
+                      ? "text-orange-500"
+                      : isCompleted
+                      ? "text-green-500"
+                      : "text-gray-400"
+                  }`}
+                >
                   ~{formatDuration(duration)}
                 </span>
               </div>

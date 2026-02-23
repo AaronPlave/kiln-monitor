@@ -40,6 +40,7 @@ export interface FiringSessionWithStats extends FiringSession {
   duration: string | null;        // Total duration (start to cooled or end)
   firingDuration: string | null;  // Time spent firing (start to end)
   coolingDuration: string | null; // Time spent cooling (end to cooled)
+  noteCount: number;              // Number of notes for this firing
 }
 
 export interface FiringListResponse {
@@ -93,6 +94,25 @@ export interface ExportOptions {
   format: 'csv' | 'json';
   includeExpected?: boolean;
   timezone?: string;
+}
+
+// ============ Notes ============
+
+export interface CreateNoteRequest {
+  timestamp: string;
+  content: string;
+}
+
+export interface UpdateNoteRequest {
+  content: string;
+}
+
+export interface NoteResponse {
+  id: number;
+  timestamp: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ============ API Errors ============

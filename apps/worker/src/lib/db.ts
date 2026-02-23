@@ -7,10 +7,12 @@ import type {
   FiringSession,
   TemperatureLog,
   ProgramSegment,
+  FiringNote,
   KilnInsert,
   FiringSessionInsert,
   TemperatureLogInsert,
   ProgramSegmentInsert,
+  FiringNoteInsert,
 } from '@kiln-monitor/shared';
 
 export class Database {
@@ -276,5 +278,63 @@ export class Database {
       .bind(sessionId)
       .all<ProgramSegment>();
     return result.results;
+  }
+
+  // ============ Firing Notes ============
+
+  async getNotes(sessionId: string): Promise<FiringNote[]> {
+    const result = await this.db
+      .prepare(`
+        SELECT * FROM firing_notes
+        WHERE session_id = ?
+        ORDER BY timestamp ASC
+      `)
+      .bind(sessionId)
+      .all<FiringNote>();
+    return result.results;
+  }
+
+  async getNote(id: number): Promise<FiringNote | null> {
+    return this.db
+      .prepare('SELECT * FROM firing_notes WHERE id = ?')
+      .bind(id)
+      .first<FiringNote>();
+  }
+
+  async createNote(note: FiringNoteInsert): Promise<number> {
+    const result = await this.db
+      .prepare(`
+        INSERT INTO firing_notes (session_id, timestamp, content)
+        VALUES (?, ?, ?)
+      `)
+      .bind(note.session_id, note.timestamp, note.content)
+      .run();
+    return result.meta.last_row_id;
+  }
+
+  async updateNote(id: number, content: string): Promise<void> {
+    await this.db
+      .prepare(`
+        UPDATE firing_notes
+        SET content = ?, updated_at = datetime('now')
+        WHERE id = ?
+      `)
+      .bind(content, id)
+      .run();
+  }
+
+  async deleteNote(id: number): Promise<void> {
+    await this.db
+      .prepare('DELETE FROM firing_notes WHERE id = ?')
+      .bind(id)
+      .run();
+  }
+
+  async getNoteCount(sessionId: string): Promise<number> {
+    const result = await this.db
+      .prepare('SELECT COUNT(*) as count FROM firing_notes WHERE session_id = ?')
+      .bind(sessionId)
+      .first<{ count: number }>();
+    return result?.count ?? 0;
   }
 }

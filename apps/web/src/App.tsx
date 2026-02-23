@@ -12,8 +12,8 @@ function App() {
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route index element={<Dashboard />} />
-          <Route path="logs" element={<History />} />
-          <Route path="logs/:id" element={<FiringDetail />} />
+          <Route path="firings" element={<History />} />
+          <Route path="firings/:id" element={<FiringDetail />} />
           <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>
