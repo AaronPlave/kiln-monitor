@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Edit2, Trash2, StickyNote } from 'lucide-react';
+import { Plus, Edit2, Trash2, NotebookText } from 'lucide-react';
 import { format } from 'date-fns';
 import type { NoteResponse } from '@kiln-monitor/shared';
 import { NoteModal } from './NoteModal';
@@ -55,7 +55,7 @@ export function NotesSection({
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200">
         <div className="flex items-center gap-2">
-          <StickyNote className="w-5 h-5 text-gray-500" />
+          <NotebookText className="w-5 h-5 text-gray-500" />
           <h3 className="font-semibold text-gray-900">Notes</h3>
           {notes.length > 0 && (
             <span className="text-sm text-gray-500">({notes.length})</span>

@@ -21,10 +21,10 @@ import {
   Circle,
   Loader2,
   Calendar,
-  Eye,
-  EyeOff,
-  StickyNote,
+  NotebookText,
+  ZoomIn,
   ZoomOut,
+  RotateCcw,
 } from "lucide-react";
 import { api } from "../lib/api";
 import { useKilnStatusContext } from "../context/KilnStatusContext";
@@ -63,7 +63,7 @@ interface ExpectedPoint {
 
 function generateExpectedProfile(
   segments: ChartData["segments"],
-  startingTemp: number | null
+  startingTemp: number | null,
 ): ExpectedPoint[] {
   const points: ExpectedPoint[] = [];
   let currentMinutes = 0;
@@ -119,7 +119,7 @@ function generateExpectedProfile(
 
 function getExpectedTempAtMinute(
   minutesFromStart: number,
-  expectedProfile: ExpectedPoint[]
+  expectedProfile: ExpectedPoint[],
 ): number | null {
   if (expectedProfile.length === 0) return null;
 
@@ -135,7 +135,7 @@ function getExpectedTempAtMinute(
         (minutesFromStart - curr.minutesFromStart) /
         (next.minutesFromStart - curr.minutesFromStart);
       return Math.round(
-        curr.expectedTemp + ratio * (next.expectedTemp - curr.expectedTemp)
+        curr.expectedTemp + ratio * (next.expectedTemp - curr.expectedTemp),
       );
     }
   }
@@ -159,7 +159,7 @@ function buildChartDataWithProjection(
   }>,
   expectedProfile: ExpectedPoint[],
   startTime: Date,
-  isComplete: boolean
+  isComplete: boolean,
 ): Array<{
   timestamp: string;
   t1: number | null;
@@ -210,11 +210,11 @@ function buildChartDataWithProjection(
 
     while (currentMinutes <= totalExpectedMinutes) {
       const projectedTime = new Date(
-        startTime.getTime() + currentMinutes * 60000
+        startTime.getTime() + currentMinutes * 60000,
       );
       const expectedTemp = getExpectedTempAtMinute(
         currentMinutes,
-        expectedProfile
+        expectedProfile,
       );
 
       result.push({
@@ -234,7 +234,7 @@ function buildChartDataWithProjection(
     // Ensure we have the final point
     if (currentMinutes - intervalMinutes < totalExpectedMinutes) {
       const finalTime = new Date(
-        startTime.getTime() + totalExpectedMinutes * 60000
+        startTime.getTime() + totalExpectedMinutes * 60000,
       );
       const finalExpectedTemp =
         expectedProfile[expectedProfile.length - 1].expectedTemp;
@@ -257,7 +257,7 @@ function buildChartDataWithProjection(
 
 // Parse segment string like "Ramp 2 of 6" or "Hold 1 of 6" to get segment number
 function parseCurrentSegment(
-  segmentStr: string | null
+  segmentStr: string | null,
 ): { num: number; phase: "Ramp" | "Hold" } | null {
   if (!segmentStr) return null;
   const match = segmentStr.match(/(Ramp|Hold)\s+(\d+)\s+of\s+\d+/i);
@@ -277,7 +277,7 @@ interface ActualSegmentRange {
 function detectActualSegmentRanges(
   data: Array<{ setPoint: number | null; timestamp: string }>,
   segments: ChartData["segments"],
-  startingTemp: number | null
+  startingTemp: number | null,
 ): ActualSegmentRange[] {
   if (data.length === 0 || segments.length === 0) return [];
 
@@ -368,6 +368,14 @@ export function FiringDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showExpected, setShowExpected] = useState(true);
+  const [hiddenLines, setHiddenLines] = useState<Set<string>>(new Set());
+  const toggleLine = (key: string) =>
+    setHiddenLines((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   // Notes state
   const [notes, setNotes] = useState<NoteResponse[]>([]);
@@ -385,6 +393,7 @@ export function FiringDetail() {
   const [refAreaRight, setRefAreaRight] = useState<string | null>(null);
   const [isSelecting, setIsSelecting] = useState(false);
   const dragStartRef = useRef<string | null>(null);
+  const lastTapRef = useRef<number>(0);
 
   useEffect(() => {
     async function fetchData() {
@@ -394,7 +403,7 @@ export function FiringDetail() {
         setData(result);
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : "Failed to load firing data"
+          err instanceof Error ? err.message : "Failed to load firing data",
         );
       } finally {
         setLoading(false);
@@ -424,8 +433,8 @@ export function FiringDetail() {
     setNotes((prev) =>
       [...prev, newNote].sort(
         (a, b) =>
-          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-      )
+          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+      ),
     );
   };
 
@@ -444,7 +453,7 @@ export function FiringDetail() {
   // Handle chart click (meta+click to add note)
   const handleChartClick = (
     e: { activePayload?: Array<{ payload: { timestamp: string } }> },
-    event: React.MouseEvent
+    event: React.MouseEvent,
   ) => {
     if (e?.activePayload && (event.metaKey || event.ctrlKey)) {
       const timestamp = e.activePayload[0]?.payload?.timestamp;
@@ -455,25 +464,35 @@ export function FiringDetail() {
     }
   };
 
-  // Zoom handlers — use a ref for the drag start point to avoid re-renders on simple clicks
-  const handleMouseDown = (e: { activeLabel?: string }) => {
-    if (e?.activeLabel) {
-      dragStartRef.current = e.activeLabel;
-    }
+  // Shared drag-to-zoom logic (used by both mouse and touch handlers)
+  const startDrag = (label: string | undefined) => {
+    if (label) dragStartRef.current = label;
   };
 
-  const handleMouseMove = (e: { activeLabel?: string }) => {
-    if (dragStartRef.current && e?.activeLabel) {
-      // Only start visual selection once mouse moves after mouseDown
+  const moveDrag = (label: string | undefined) => {
+    if (dragStartRef.current && label) {
       if (!isSelecting) {
         setRefAreaLeft(dragStartRef.current);
         setIsSelecting(true);
       }
-      setRefAreaRight(e.activeLabel);
+      setRefAreaRight(label);
     }
   };
 
-  const handleMouseUp = () => {
+  const endDrag = () => {
+    // Double-tap detection: if two taps within 300ms and no drag, reset zoom
+    const now = Date.now();
+    if (!isSelecting && now - lastTapRef.current < 300) {
+      lastTapRef.current = 0;
+      if (zoomLeft !== null && zoomRight !== null) {
+        setZoomLeft(null);
+        setZoomRight(null);
+      }
+      dragStartRef.current = null;
+      return;
+    }
+    lastTapRef.current = now;
+
     dragStartRef.current = null;
 
     if (!isSelecting || !refAreaLeft || !refAreaRight) {
@@ -506,7 +525,7 @@ export function FiringDetail() {
 
   const isZoomed = zoomLeft !== null && zoomRight !== null;
 
-  // Double-click to reset zoom
+  // Double-click to reset zoom (desktop)
   const handleDoubleClick = () => {
     if (isZoomed) {
       handleZoomReset();
@@ -537,10 +556,20 @@ export function FiringDetail() {
   // Generate expected profile from segments using actual starting temp from Bartlett API
   const expectedProfile = generateExpectedProfile(
     segments,
-    session.startingTemp
+    session.startingTemp,
   );
   const startTime = new Date(session.startedAt);
   const isComplete = session.endedAt !== null;
+
+  // Find when the ramp actually started by detecting when the setpoint first rises
+  // above the starting temp. This accounts for controller initialization delay.
+  const rampStartTime = (() => {
+    const baseTemp = session.startingTemp ?? 70;
+    const firstRampPoint = chartData.find(
+      (point) => point.setPoint !== null && point.setPoint! > baseTemp + 2,
+    );
+    return firstRampPoint ? new Date(firstRampPoint.timestamp) : startTime;
+  })();
 
   // Calculate session end time for notes: use last data point timestamp (includes cooling)
   // or current time if session is still active
@@ -548,15 +577,74 @@ export function FiringDetail() {
     chartData.length > 0
       ? new Date(chartData[chartData.length - 1].timestamp)
       : session.endedAt
-      ? new Date(session.endedAt)
-      : null;
+        ? new Date(session.endedAt)
+        : null;
+
+  // Detect actual segment boundaries from the data (based on setPoint changes)
+  const actualSegmentRanges = detectActualSegmentRanges(
+    chartData,
+    segments,
+    session.startingTemp,
+  );
+
+  // Calculate cumulative lag: how much later actual segment transitions occur
+  // vs the expected profile. This corrects for the kiln ramping slower than programmed.
+  const lagOffsetMinutes = (() => {
+    if (actualSegmentRanges.length <= 1 || chartData.length === 0) return 0;
+
+    // Find the latest segment transition with actual data
+    for (let i = actualSegmentRanges.length - 1; i >= 1; i--) {
+      const range = actualSegmentRanges[i];
+      if (range.startIndex > 0 && range.startIndex < chartData.length) {
+        // When did this segment actually start?
+        const actualTime = new Date(chartData[range.startIndex].timestamp);
+        const actualMinutes =
+          (actualTime.getTime() - rampStartTime.getTime()) / 60000;
+
+        // When does the expected profile say this segment should start?
+        // Sum durations of all previous segments
+        let expectedMinutes = 0;
+        const baseTemp = session.startingTemp ?? 70;
+        let prevTemp = baseTemp;
+        for (const seg of segments) {
+          if (seg.num >= range.num) break;
+          if (seg.targetTemp !== null) {
+            const rampRate =
+              seg.rampRate === null || seg.rampRate === 0 ? 9999 : seg.rampRate;
+            expectedMinutes +=
+              Math.abs(seg.targetTemp - prevTemp) / (rampRate / 60);
+            prevTemp = seg.targetTemp;
+          }
+          expectedMinutes += seg.holdMinutes;
+        }
+
+        return actualMinutes - expectedMinutes;
+      }
+    }
+    return 0;
+  })();
+
+  // Adjust the expected profile by shifting all points (except the start) forward
+  // by the observed lag. This stretches segment 1's ramp to absorb the lag while
+  // keeping the profile visible from the start and aligned at segment transitions.
+  const adjustedExpectedProfile =
+    lagOffsetMinutes === 0
+      ? expectedProfile
+      : expectedProfile.map((point, i) =>
+          i === 0
+            ? point
+            : {
+                ...point,
+                minutesFromStart: point.minutesFromStart + lagOffsetMinutes,
+              },
+        );
 
   // Build chart data with projected expected temps (only project if showing expected)
   const dataWithExpected = buildChartDataWithProjection(
     chartData,
-    expectedProfile,
-    startTime,
-    isComplete || !showExpected
+    adjustedExpectedProfile,
+    rampStartTime,
+    isComplete || !showExpected,
   );
 
   // Format data for chart - use unique time keys to handle multi-day firings
@@ -569,30 +657,79 @@ export function FiringDetail() {
     timeKey: `${index}`,
   }));
 
+  // Programmatic zoom in/out for mobile-friendly buttons
+  const handleZoomIn = () => {
+    const total = formattedDataFull.length;
+    if (total < 10) return;
+
+    let left: number, right: number;
+    if (isZoomed) {
+      const curLeft = parseInt(zoomLeft!, 10);
+      const curRight = parseInt(zoomRight!, 10);
+      const quarter = Math.floor((curRight - curLeft) / 4);
+      left = curLeft + quarter;
+      right = curRight - quarter;
+    } else {
+      left = Math.floor(total * 0.25);
+      right = Math.floor(total * 0.75);
+    }
+    // Enforce minimum window of 10 points
+    if (right - left < 10) {
+      const mid = Math.floor((left + right) / 2);
+      left = Math.max(0, mid - 5);
+      right = Math.min(total - 1, mid + 5);
+    }
+    setZoomLeft(String(left));
+    setZoomRight(String(right));
+  };
+
+  const handleZoomOut = () => {
+    if (!isZoomed) return;
+    const total = formattedDataFull.length;
+    const curLeft = parseInt(zoomLeft!, 10);
+    const curRight = parseInt(zoomRight!, 10);
+    const expand = Math.floor((curRight - curLeft) / 2);
+    const left = Math.max(0, curLeft - expand);
+    const right = Math.min(total - 1, curRight + expand);
+    // If covering nearly the whole range, just reset
+    if (right - left >= total * 0.9) {
+      handleZoomReset();
+      return;
+    }
+    setZoomLeft(String(left));
+    setZoomRight(String(right));
+  };
+
   // Apply zoom filtering
   const formattedData = isZoomed
     ? formattedDataFull.slice(
         parseInt(zoomLeft!, 10),
-        parseInt(zoomRight!, 10) + 1
+        parseInt(zoomRight!, 10) + 1,
       )
     : formattedDataFull;
 
-  // Detect actual segment boundaries from the data (based on setPoint changes)
-  const actualSegmentRanges = detectActualSegmentRanges(
-    chartData,
-    segments,
-    session.startingTemp
-  );
-
   // Map segment ranges to timeKey values for ReferenceArea
-  // Filter out segments that haven't been reached yet (startIndex > endIndex)
+  // Filter out segments not yet reached, and clamp to zoom window when zoomed
+  // (Recharts can't resolve ReferenceArea x values outside the visible data)
   const segmentChartRanges = actualSegmentRanges
-    .filter((range) => range.startIndex <= range.endIndex && range.startIndex < chartData.length)
-    .map((range) => ({
-      num: range.num,
-      startKey: `${range.startIndex}`,
-      endKey: `${range.endIndex}`,
-    }));
+    .filter(
+      (range) =>
+        range.startIndex <= range.endIndex &&
+        range.startIndex < chartData.length,
+    )
+    .map((range, idx, arr) => {
+      let start = range.startIndex;
+      // Extend end by 1 to overlap with the next segment's start, closing the visual gap
+      let end = idx < arr.length - 1 ? range.endIndex + 1 : range.endIndex;
+      if (isZoomed) {
+        const zoomStart = parseInt(zoomLeft!, 10);
+        const zoomEnd = parseInt(zoomRight!, 10);
+        start = Math.max(start, zoomStart);
+        end = Math.min(end, zoomEnd);
+      }
+      return { num: range.num, startKey: `${start}`, endKey: `${end}` };
+    })
+    .filter((range) => parseInt(range.startKey) <= parseInt(range.endKey));
 
   // Colors for segment highlighting (alternating with low opacity)
   const segmentColors = [
@@ -642,73 +779,53 @@ export function FiringDetail() {
 
       {/* Chart */}
       <div className="bg-white rounded-lg shadow p-4">
-        <div className="flex items-center justify-between mb-4">
+        {/* Row 1: Title + Zoom controls */}
+        <div className="flex items-center justify-between mb-2">
           <h3 className="text-lg font-semibold text-gray-900">
             Temperature Profile
           </h3>
-          <div className="flex items-center gap-4">
-            {/* Zoom reset button */}
-            {isZoomed && (
-              <button
-                onClick={handleZoomReset}
-                className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors bg-gray-100 text-gray-600 hover:bg-gray-200"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-                Reset Zoom
-              </button>
-            )}
-            {/* Notes toggle */}
-            {notes.length > 0 && (
-              <button
-                onClick={() => setShowNotesOnChart(!showNotesOnChart)}
-                className={`flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded transition-colors ${
-                  showNotesOnChart
-                    ? "bg-indigo-100 text-indigo-700"
-                    : "bg-gray-100 text-gray-500"
-                }`}
-              >
-                {showNotesOnChart ? (
-                  <Eye className="w-3.5 h-3.5" />
-                ) : (
-                  <EyeOff className="w-3.5 h-3.5" />
-                )}
-                Notes ({notes.length})
-              </button>
-            )}
-            {/* Expected toggle */}
-            <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
-              <span>Show Expected</span>
-              <button
-                onClick={() => setShowExpected(!showExpected)}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                  showExpected ? "bg-pink-500" : "bg-gray-300"
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                    showExpected ? "translate-x-5" : "translate-x-1"
-                  }`}
-                />
-              </button>
-            </label>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={handleZoomIn}
+              title="Zoom in"
+              className="p-1.5 rounded transition-colors bg-gray-100 text-gray-600 hover:bg-gray-200"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+            <button
+              onClick={handleZoomOut}
+              disabled={!isZoomed}
+              title="Zoom out"
+              className="p-1.5 rounded transition-colors bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              disabled={!isZoomed}
+              onClick={handleZoomReset}
+              title="Reset zoom"
+              className="p-1.5 rounded transition-colors bg-gray-100 text-gray-600 hover:bg-gray-200"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
         <p className="text-xs text-gray-400 mb-2">
-          Tip: Drag to zoom{isZoomed ? " • Double-click to reset" : ""} • ⌘+click to add note
+          Drag to zoom{isZoomed ? " \u2022 Double-tap to reset" : ""}
         </p>
         <div className="h-80 select-none" onDoubleClick={handleDoubleClick}>
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={formattedData}
-              onMouseDown={handleMouseDown}
-              onMouseMove={handleMouseMove}
-              onMouseUp={handleMouseUp}
-              onMouseLeave={handleMouseUp}
+              onMouseDown={(e) => startDrag(e?.activeLabel)}
+              onMouseMove={(e) => moveDrag(e?.activeLabel)}
+              onMouseUp={endDrag}
+              onMouseLeave={endDrag}
               onClick={(e, event) => {
                 if (event?.nativeEvent) {
                   handleChartClick(
                     e,
-                    event.nativeEvent as unknown as React.MouseEvent
+                    event.nativeEvent as unknown as React.MouseEvent,
                   );
                 }
               }}
@@ -782,7 +899,9 @@ export function FiringDetail() {
                 tickFormatter={(value) => {
                   const idx = parseInt(value, 10);
                   // When zoomed, look up in full data since timeKey is still original index
-                  const dataSource = isZoomed ? formattedDataFull : formattedData;
+                  const dataSource = isZoomed
+                    ? formattedDataFull
+                    : formattedData;
                   return dataSource[idx]?.time ?? value;
                 }}
               />
@@ -845,7 +964,7 @@ export function FiringDetail() {
                                 key={note.id}
                                 className="flex items-start gap-1.5"
                               >
-                                <StickyNote className="w-4 h-4 text-indigo-500 flex-shrink-0 mt-0.5" />
+                                <NotebookText className="w-4 h-4 text-indigo-500 flex-shrink-0 mt-0.5" />
                                 <p className="text-sm text-indigo-700 whitespace-pre-wrap">
                                   {note.content}
                                 </p>
@@ -859,7 +978,54 @@ export function FiringDetail() {
                   return null;
                 }}
               />
-              <Legend />
+              <Legend
+                content={() => {
+                  const lineItems: Array<{
+                    key: string;
+                    label: string;
+                    color: string;
+                    dashed?: boolean;
+                    active: boolean;
+                    onClick: () => void;
+                  }> = [
+                    { key: "t1", label: "Zone 1", color: "#3b82f6", active: !hiddenLines.has("t1"), onClick: () => toggleLine("t1") },
+                    { key: "t2", label: "Zone 2", color: "#10b981", active: !hiddenLines.has("t2"), onClick: () => toggleLine("t2") },
+                    { key: "t3", label: "Zone 3", color: "#8b5cf6", active: !hiddenLines.has("t3"), onClick: () => toggleLine("t3") },
+                    { key: "setPoint", label: "Target", color: "#f97316", dashed: true, active: !hiddenLines.has("setPoint"), onClick: () => toggleLine("setPoint") },
+                    { key: "expected", label: "Expected", color: "#ec4899", dashed: true, active: showExpected, onClick: () => setShowExpected(!showExpected) },
+                  ];
+                  return (
+                    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 mt-2 text-xs">
+                      {lineItems.map((item) => (
+                        <span
+                          key={item.key}
+                          className={`flex items-center gap-1.5 cursor-pointer ${!item.active ? "opacity-40" : ""}`}
+                          onClick={item.onClick}
+                        >
+                          <svg width="14" height="2" className="flex-shrink-0">
+                            <line
+                              x1="0" y1="1" x2="14" y2="1"
+                              stroke={item.color}
+                              strokeWidth={2}
+                              strokeDasharray={item.dashed ? "3 2" : undefined}
+                            />
+                          </svg>
+                          {item.label}
+                        </span>
+                      ))}
+                      {notes.length > 0 && (
+                        <span
+                          className={`flex items-center gap-1 cursor-pointer ${!showNotesOnChart ? "opacity-40" : ""}`}
+                          onClick={() => setShowNotesOnChart(!showNotesOnChart)}
+                        >
+                          <NotebookText className="w-3 h-3" style={{ color: "#6366f1" }} />
+                          Notes ({notes.length})
+                        </span>
+                      )}
+                    </div>
+                  );
+                }}
+              />
               <Line
                 type="linear"
                 dataKey="t1"
@@ -867,6 +1033,7 @@ export function FiringDetail() {
                 stroke="#3b82f6"
                 strokeWidth={2}
                 dot={false}
+                hide={hiddenLines.has("t1")}
               />
               <Line
                 type="linear"
@@ -875,6 +1042,7 @@ export function FiringDetail() {
                 stroke="#10b981"
                 strokeWidth={2}
                 dot={false}
+                hide={hiddenLines.has("t2")}
               />
               <Line
                 type="linear"
@@ -883,6 +1051,7 @@ export function FiringDetail() {
                 stroke="#8b5cf6"
                 strokeWidth={2}
                 dot={false}
+                hide={hiddenLines.has("t3")}
               />
               <Line
                 type="stepAfter"
@@ -892,24 +1061,23 @@ export function FiringDetail() {
                 strokeWidth={1}
                 strokeDasharray="5 5"
                 dot={false}
+                hide={hiddenLines.has("setPoint")}
               />
-              {showExpected && (
-                <Line
-                  type="linear"
-                  dataKey="expectedTemp"
-                  name="Expected"
-                  stroke="#ec4899"
-                  strokeWidth={2}
-                  strokeDasharray="3 3"
-                  dot={false}
-                />
-              )}
+              <Line
+                type="linear"
+                dataKey="expectedTemp"
+                name="Expected"
+                stroke="#ec4899"
+                strokeWidth={2}
+                strokeDasharray="3 3"
+                dot={false}
+                hide={!showExpected}
+              />
             </LineChart>
           </ResponsiveContainer>
         </div>
       </div>
 
-     
       {/* Program segments */}
       {segments.length > 0 && (
         <ProgramSegmentsTable
@@ -923,7 +1091,7 @@ export function FiringDetail() {
         />
       )}
 
-       {/* Notes section */}
+      {/* Notes section */}
       <NotesSection
         notes={notes}
         firingStartTime={startTime}
@@ -947,7 +1115,6 @@ export function FiringDetail() {
         firingEndTime={sessionEndTime}
         mode="create"
       />
-
 
       {/* Export button */}
       <div className="flex justify-center">
@@ -981,7 +1148,7 @@ function calculateSegmentProgress(
   phase: "Ramp" | "Hold",
   currentTemp: number | undefined,
   holdRemaining: string | null,
-  startingTemp: number | null
+  startingTemp: number | null,
 ): number | null {
   if (phase === "Hold") {
     // For holds, calculate based on holdRemaining vs total hold time
@@ -1003,7 +1170,7 @@ function calculateSegmentProgress(
     const elapsed = totalMinutes - remainingMinutes;
     return Math.min(
       100,
-      Math.max(0, Math.round((elapsed / totalMinutes) * 100))
+      Math.max(0, Math.round((elapsed / totalMinutes) * 100)),
     );
   } else {
     // For ramps, calculate based on temperature progress
@@ -1024,7 +1191,7 @@ function calculateSegmentProgress(
     const currentProgress = currentTemp - segStartTemp;
     return Math.min(
       100,
-      Math.max(0, Math.round((currentProgress / tempDiff) * 100))
+      Math.max(0, Math.round((currentProgress / tempDiff) * 100)),
     );
   }
 }
@@ -1033,7 +1200,7 @@ function calculateSegmentProgress(
 function calculateSegmentDuration(
   seg: ChartData["segments"][0],
   segments: ChartData["segments"],
-  startingTemp: number | null
+  startingTemp: number | null,
 ): number {
   let duration = 0;
 
@@ -1112,13 +1279,13 @@ function ProgramSegmentsTable({
                   currentSegment.phase,
                   currentTemp,
                   holdRemaining,
-                  startingTemp
+                  startingTemp,
                 )
               : null;
           const duration = calculateSegmentDuration(
             seg,
             segments,
-            startingTemp
+            startingTemp,
           );
 
           return (
@@ -1128,8 +1295,8 @@ function ProgramSegmentsTable({
                 isActive
                   ? "bg-orange-50 ring-1 ring-orange-200"
                   : isCompleted
-                  ? "bg-green-50/50"
-                  : "bg-gray-50"
+                    ? "bg-green-50/50"
+                    : "bg-gray-50"
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -1151,8 +1318,8 @@ function ProgramSegmentsTable({
                       isActive
                         ? "text-orange-700"
                         : isCompleted
-                        ? "text-green-700"
-                        : "text-gray-500"
+                          ? "text-green-700"
+                          : "text-gray-500"
                     }`}
                   >
                     Seg {seg.num}
@@ -1193,8 +1360,8 @@ function ProgramSegmentsTable({
                       isRamping
                         ? "text-orange-600 font-medium"
                         : isCompleted
-                        ? "text-green-600"
-                        : "text-gray-500"
+                          ? "text-green-600"
+                          : "text-gray-500"
                     }`}
                   >
                     {seg.rampRate === 0 || seg.rampRate === null
@@ -1207,8 +1374,8 @@ function ProgramSegmentsTable({
                       isActive
                         ? "text-orange-600"
                         : isCompleted
-                        ? "text-green-600"
-                        : "text-gray-700"
+                          ? "text-green-600"
+                          : "text-gray-700"
                     }`}
                   >
                     {seg.targetTemp}°F
@@ -1221,8 +1388,8 @@ function ProgramSegmentsTable({
                           isHolding
                             ? "text-orange-600 font-medium"
                             : isCompleted
-                            ? "text-green-600"
-                            : "text-gray-500"
+                              ? "text-green-600"
+                              : "text-gray-500"
                         }`}
                       >
                         hold {seg.holdMinutes}m
@@ -1235,8 +1402,8 @@ function ProgramSegmentsTable({
                     isActive
                       ? "text-orange-500"
                       : isCompleted
-                      ? "text-green-500"
-                      : "text-gray-400"
+                        ? "text-green-500"
+                        : "text-gray-400"
                   }`}
                 >
                   ~{formatDuration(duration)}
